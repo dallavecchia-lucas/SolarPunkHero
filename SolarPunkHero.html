@@ -1,0 +1,2593 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>VANISHING POINT — a perspective dive</title>
+<style>
+  :root{
+    --ink:#0a0710; --peach:#ffcaa0; --amber:#ffd24a; --cyan:#6fd3e8; --green:#8cf07a;
+    --strip:#0d0b16;
+  }
+  *{margin:0;padding:0;box-sizing:border-box;}
+  html,body{height:100%;background:#050409;overflow:hidden;}
+  body{
+    display:flex;align-items:center;justify-content:center;min-height:100vh;
+    font-family:"Trebuchet MS","Segoe UI",system-ui,sans-serif;
+    color:#fff;-webkit-user-select:none;user-select:none;touch-action:none;
+    background:
+      radial-gradient(120% 90% at 50% -10%, #1a1430 0%, #0a0712 55%, #050409 100%);
+  }
+  /* Film-strip framed stage, 16:9, scales to viewport */
+  #stage{
+    position:relative;
+    width:min(96vw, calc(96vh * 16 / 9));
+    aspect-ratio:16/9;
+    padding:0 clamp(10px,2.4vw,26px);
+    background:var(--strip);
+    border-radius:6px;
+    box-shadow:0 30px 80px -20px #000, 0 0 0 1px #1c1830 inset;
+  }
+  /* sprocket holes */
+  #stage::before,#stage::after{
+    content:"";position:absolute;top:0;bottom:0;width:clamp(10px,2.4vw,26px);
+    background-image:radial-gradient(#050409 38%, transparent 42%);
+    background-size:100% clamp(16px,3.2vh,30px);
+    background-position:center;opacity:.9;
+  }
+  #stage::before{left:0;} #stage::after{right:0;}
+  #screen{
+    position:relative;width:100%;height:100%;overflow:hidden;border-radius:2px;
+    background:#0a0a16;box-shadow:0 0 0 2px #000;
+  }
+  canvas{
+    position:absolute;inset:0;width:100%;height:100%;display:block;
+    image-rendering:pixelated;image-rendering:crisp-edges;
+  }
+
+  /* ---- HUD (crisp DOM overlay above pixel canvas) ---- */
+  #hud{position:absolute;inset:0;pointer-events:none;font-weight:700;letter-spacing:.06em;
+       text-shadow:0 2px 0 #000, 0 0 10px rgba(0,0,0,.5);}
+  .corner{position:absolute;padding:clamp(6px,1.6vw,14px) clamp(8px,2vw,18px);}
+  .lbl{font-size:clamp(7px,1.15vw,11px);opacity:.7;letter-spacing:.22em;text-transform:uppercase;}
+  .val{font-size:clamp(15px,3.2vw,30px);line-height:1;font-variant-numeric:tabular-nums;}
+  #tl{top:0;left:0;}
+  #dist .val{color:var(--peach);}
+  /* mode chip + speed bar, top-center */
+  #mode{position:absolute;top:clamp(6px,1.6vw,14px);left:50%;transform:translateX(-50%);
+        text-align:center;}
+  #chip{display:inline-block;padding:3px clamp(8px,1.8vw,16px);border-radius:999px;
+        font-size:clamp(8px,1.5vw,13px);letter-spacing:.24em;
+        border:1.5px solid var(--amber);color:var(--amber);
+        background:rgba(0,0,0,.28);text-transform:uppercase;transition:.15s;}
+  #spd{width:clamp(90px,20vw,190px);height:5px;margin:6px auto 0;border-radius:99px;
+       background:rgba(255,255,255,.14);overflow:hidden;}
+  #spdfill{height:100%;width:33%;border-radius:99px;
+           background:linear-gradient(90deg,var(--amber),var(--peach));transition:width .12s, background .2s;}
+
+  /* speaker */
+  #snd{position:absolute;bottom:clamp(6px,1.6vw,12px);right:clamp(8px,2vw,16px);
+       pointer-events:auto;cursor:pointer;font-size:clamp(12px,2.4vw,18px);opacity:.55;
+       background:none;border:none;color:#fff;text-shadow:0 1px 2px #000;transition:opacity .15s;}
+  #snd:hover{opacity:1;}
+
+  /* touch controls */
+  #touch{position:absolute;inset:0;display:none;pointer-events:none;}
+  .tbtn{position:absolute;pointer-events:auto;display:flex;align-items:center;justify-content:center;
+        border-radius:16px;font-weight:800;color:#fff;background:rgba(10,8,20,.34);
+        border:1.5px solid rgba(255,255,255,.18);backdrop-filter:blur(2px);
+        font-size:clamp(16px,4vw,26px);letter-spacing:.05em;user-select:none;}
+  .tbtn:active{background:rgba(255,255,255,.22);transform:scale(.96);}
+  #bL{left:2%;bottom:6%;width:20%;height:26%;}
+  #bR{left:23%;bottom:6%;width:20%;height:26%;}
+  #bG{right:2%;bottom:6%;width:22%;height:26%;font-size:clamp(10px,2.4vw,15px);
+      border-color:rgba(111,211,232,.5);color:var(--cyan);}
+  #bB{right:25%;bottom:6%;width:22%;height:26%;font-size:clamp(10px,2.4vw,15px);
+      border-color:rgba(140,240,122,.5);color:var(--green);}
+  body.touch #touch{display:block;}
+
+  /* hub / intersection countdown */
+  #ixtimer{position:absolute;top:clamp(40px,10vw,70px);left:50%;transform:translateX(-50%);
+    font-size:clamp(20px,5vw,40px);font-weight:800;color:#fff;opacity:0;transition:opacity .2s;
+    text-shadow:0 0 16px rgba(196,140,255,.85), 0 2px 0 #000;}
+  #ixtimer.on{opacity:1;}
+  #ixhint{position:absolute;top:clamp(72px,16vw,116px);left:50%;transform:translateX(-50%);
+    font-size:clamp(6.5px,1.25vw,10.5px);letter-spacing:.16em;opacity:0;color:#cbb8ff;
+    text-transform:uppercase;transition:opacity .2s;white-space:nowrap;text-align:center;}
+  #ixhint.on{opacity:.85;}
+  #gameover .title{font-size:clamp(22px,6.4vw,52px);}
+
+  /* overlays */
+  .overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
+           justify-content:center;text-align:center;padding:6%;pointer-events:auto;
+           background:radial-gradient(120% 100% at 50% 40%, rgba(10,7,16,.35), rgba(6,4,10,.86));
+           backdrop-filter:blur(1.5px);transition:opacity .35s;}
+  .overlay.hidden{opacity:0;pointer-events:none;}
+  .title{font-size:clamp(26px,7.5vw,74px);line-height:.92;font-weight:800;letter-spacing:.02em;
+          background:linear-gradient(180deg,#fff 30%,var(--amber) 70%,var(--peach));
+          -webkit-background-clip:text;background-clip:text;color:transparent;
+          text-shadow:0 4px 30px rgba(255,180,80,.25);}
+  .title .b{display:block;font-size:.42em;letter-spacing:.5em;color:var(--cyan);
+            -webkit-text-fill-color:var(--cyan);margin-top:.6em;text-shadow:0 0 18px rgba(111,211,232,.5);}
+  .sub{margin-top:clamp(14px,3vw,26px);font-size:clamp(11px,1.9vw,15px);opacity:.82;max-width:46ch;line-height:1.5;}
+  .keys{margin-top:clamp(14px,3vw,24px);display:flex;gap:clamp(8px,2vw,18px);flex-wrap:wrap;justify-content:center;
+        font-size:clamp(9px,1.5vw,12px);opacity:.8;}
+  .keys span{display:inline-flex;align-items:center;gap:6px;}
+  kbd{font-family:inherit;font-weight:700;font-size:.92em;padding:3px 7px;border-radius:6px;
+      background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.22);box-shadow:0 2px 0 rgba(0,0,0,.4);}
+  .start{margin-top:clamp(18px,4vw,34px);font-size:clamp(12px,2.4vw,17px);font-weight:800;
+         letter-spacing:.28em;color:#fff;animation:pulse 1.4s ease-in-out infinite;text-transform:uppercase;}
+  @keyframes pulse{0%,100%{opacity:.55;transform:translateY(0);}50%{opacity:1;transform:translateY(-2px);}}
+  #pause .title{font-size:clamp(20px,5vw,44px);}
+  @media (prefers-reduced-motion: reduce){ .start{animation:none;opacity:.9;} }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="screen">
+    <canvas id="game"></canvas>
+
+    <div id="hud">
+      <div id="mode"><span id="chip">BASE</span><div id="spd"><div id="spdfill"></div></div></div>
+      <div class="corner" id="tl"><div id="dist"><div class="lbl">Distance</div><div class="val" id="distv">0<span style="font-size:.5em;opacity:.6"> m</span></div></div></div>
+      <div id="ixtimer">5</div>
+      <div id="ixhint">Rotate to aim · Space to grapple</div>
+      <button id="snd" title="Sound (M)">♪</button>
+    </div>
+
+    <div id="touch">
+      <div class="tbtn" id="bL">◀</div>
+      <div class="tbtn" id="bR">▶</div>
+      <div class="tbtn" id="bG">GLIDE</div>
+      <div class="tbtn" id="bB">BOOST</div>
+    </div>
+
+    <div class="overlay" id="start">
+      <h1 class="title">VANISHING<br>POINT<span class="b">A PERSPECTIVE DIVE</span></h1>
+      <p class="sub">Run the endless tunnel. Objects bloom out of the vanishing point — tiny and dim at the center, then swelling into full detail as they rush past you. Ride the yellow grid, catch the light, thread the rings. Ahead, a crossing opens in the grey — fly into it, rotate to aim down an exit, then grapple through before the count runs out.</p>
+      <div class="keys">
+        <span><kbd>◀</kbd><kbd>▶</kbd> steer</span>
+        <span><kbd>SPACE</kbd> grapple boost</span>
+        <span><kbd>SHIFT</kbd> solar glide</span>
+        <span><kbd>DRAG</kbd> aim at a crossing</span>
+        <span><kbd>P</kbd> pause · <kbd>M</kbd> mute</span>
+      </div>
+      <div class="start">Press Space to dive</div>
+    </div>
+
+    <div class="overlay hidden" id="pause">
+      <h1 class="title">PAUSED</h1>
+      <div class="start">Press P to resume</div>
+    </div>
+
+    <div class="overlay hidden" id="gameover">
+      <h1 class="title">RUN<br>OVER<span class="b">no exit chosen in time</span></h1>
+      <p class="sub">Distance <b id="finalDist">0 m</b> &nbsp;·&nbsp; Crossings <b id="finalCross">0</b></p>
+      <div class="start">Press Space to dive again</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+"use strict";
+// ============================================================================
+//  VANISHING POINT — a single-file perspective dive.
+//  Core trick: pinhole projection with scale = FOV / z. The vanishing point is
+//  screen-center; the camera sits just below the bottom edge. Objects spawn at
+//  large z (small, dim, foggy) and shrink z each frame, blooming into detail as
+//  scale grows. Everything else is juice built on top of that one idea.
+// ============================================================================
+
+// ---- resolution: low-res backbuffer, upscaled with nearest-neighbour --------
+const VW = 480, VH = 270;
+const cv = document.getElementById("game");
+const ctx = cv.getContext("2d", { alpha:false });
+cv.width = VW; cv.height = VH;
+ctx.imageSmoothingEnabled = false;
+
+const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// ---- projection constants ---------------------------------------------------
+const CX = VW / 2;                 // vanishing point X (screen center)
+const HORIZON = VH * 0.44;         // vanishing point Y
+const FOV_BASE = 235;              // focal length in px
+const CAM_Y = 1.0;                 // camera height above the floor (world units)
+const LANE_W = 0.58;               // lane spacing (world units)
+const LANES = [-1, 0, 1];
+const Z_FAR = 58, Z_NEAR = 0.72, Z_HIT = 2.0, Z_CHAR = 1.9;
+const BASE_SPEED = 9.2;            // world units / second
+
+// ---- tunnel (the corridor the player runs down) ------------------------------
+// Big by design: the player should feel small in a large space. Width & ceiling
+// are ~2× a human-scale corridor; the floor (CAM_Y) stays put so the runner's
+// feet still land on it (the sprite anchor is decoupled from world projection).
+const TUN_HW   = 5.0*LANE_W;       // tunnel half-width (~2.9 world units, wide)
+const TUN_CEIL = 2.1;              // ceiling height above the camera axis (floor is -CAM_Y)
+const TUN_GREY = [98, 101, 110];   // neutral grey (chamber fixtures, lamp housings)
+const TUN_DARK = [13, 13, 17];     // neutral dark (chamber fog)
+
+// ---- the 4 tunnel variants ---------------------------------------------------
+// One parameter set drives BOTH renderers: the world corridor (drawTunnel/
+// drawGrid/drawPillar) and the trompe-l'œil exit tubes seen from inside an
+// intersection (drawHubTube / drawChamber). That sharing is what makes the
+// tubes honest previews of the tunnel you'll actually run — keep any new
+// visual param in the variant, never hardcoded in one renderer.
+//   wall   – base surface color         dark  – what depth fog fades into
+//   bright – per-surface shading mults  grid  – lane grid color
+//   strip  – ceiling light strip        sig   – signature/glow color (≈grid)
+//   lamps  – wall lamp palette          name  – shown under exit labels
+const VARIANTS = [
+  { name:"SERVICE",
+    wall:[98,101,110],  dark:[13,13,17],  bright:{floor:0.58,wall:0.44,ceil:0.30},
+    grid:[255,208,74],  sig:[255,208,74],  strip:[255,244,220],
+    lamps:[[255,214,150],[255,244,230]] },
+  { name:"FURNACE",
+    wall:[128,86,58],   dark:[22,10,7],   bright:{floor:0.60,wall:0.46,ceil:0.30},
+    grid:[255,126,54],  sig:[255,140,66],  strip:[255,178,96],
+    lamps:[[255,150,80],[255,208,130]] },
+  { name:"CRYO",
+    wall:[86,106,128],  dark:[7,13,22],   bright:{floor:0.66,wall:0.52,ceil:0.36},
+    grid:[110,220,255], sig:[120,225,255], strip:[214,246,255],
+    lamps:[[150,220,255],[224,250,255]] },
+  { name:"OVERGROWN",
+    wall:[74,98,70],    dark:[7,13,8],    bright:{floor:0.54,wall:0.42,ceil:0.27},
+    grid:[150,255,110], sig:[150,255,120], strip:[204,255,178],
+    lamps:[[170,255,150],[240,255,200]] },
+];
+// every intersection offers all 4 variants across its 5 exits (one repeats)
+function rollExitVariants(){
+  const a = [0,1,2,3, rint(0,3)];
+  for (let i=a.length-1;i>0;i--){ const j=(Math.random()*(i+1))|0; [a[i],a[j]]=[a[j],a[i]]; }
+  return a;
+}
+
+// ---- intersection ("hub") constants -----------------------------------------
+// Scaled with the bigger world: the chamber must be larger than the tube
+// cross-section (TUN_HW) or the true-size doorways overflow the cube.
+const GATE_APPROACH_Z = 18;        // tunnel starts opening into the chamber
+const GATE_TRIGGER_Z  = 3.8;       // crossing the threshold starts the glide into the hub
+const GATE_CHAMBER_R  = 4.5;       // half-extent of the cube you're suspended inside
+const HUB_EYE_DRIFT   = 0.66;      // how far the eye drifts toward the current look direction
+const HUB_TIMER   = 15.0;          // seconds to pick an exit
+const HUB_ENTRY_DUR = 0.75;        // seconds the camera glides from the tunnel mouth to the cube center
+const COMMIT_DUR  = 0.58;          // grapple-launch tween duration
+const IX_FOV = 165, IX_CY = VH*0.47;
+const COMMIT_FADE_START = 0.30;    // fraction of the commit tween where the tunnel starts crossfading in
+
+// ---- shaft (vertical CLIMB / FALL tube) -------------------------------------
+// A shaft is the corridor re-skinned: the SAME pinhole projection, depth along
+// the tube axis. What differs is the vanishing-point Y (shifted up for CLIMB /
+// down for FALL to sell "looking up/down a tube"), the cross-section content
+// (balconies on the walls instead of a floor lane-grid) and the player pose.
+const TUN_R = TUN_HW;              // tube radius — the shaft is a ROUND cylinder
+const SHAFT_VP_UP   = VH*0.40;     // mild VP bias up (climb) / down (fall); the
+const SHAFT_VP_DOWN = VH*0.50;     //   round tube reads best near-centered
+const BALCONY_GAP   = 6.5;         // world-depth between balcony levels (big scale)
+const BALCONY_GRAB  = 0.9;         // cross-section radius to auto-latch a balcony nose
+const PIPE_CLIMB_R  = TUN_R*0.6;   // hug the wall past this radius → climbing the pipes
+const PAN_MAX       = TUN_R*0.52;  // max camera pan: the tube edge never leaves the
+                                   //   screen, so no void — the diver slides off-centre
+// conduits running the length of the shaft wall — the climbable pipes. warm =
+// tan/copper supply lines, cool = steel data/coolant (as in the concept art)
+const SHAFT_PIPES = [
+  { ang:-2.55, r:0.95, w:0.12, warm:1 }, { ang:-1.95, r:0.99, w:0.06, warm:0 },
+  { ang:-1.15, r:0.9,  w:0.14, warm:1 }, { ang:-0.35, r:0.98, w:0.07, warm:0 },
+  { ang: 0.5,  r:0.94, w:0.11, warm:1 }, { ang: 1.35, r:0.99, w:0.06, warm:0 },
+  { ang: 2.15, r:0.9,  w:0.13, warm:1 }, { ang: 2.85, r:0.97, w:0.07, warm:0 },
+];
+const PIPE_WARM = [201,150,92], PIPE_COOL = [120,150,181];
+const polar = (ang, rad)=> [Math.cos(ang)*rad, Math.sin(ang)*rad];   // (a,b) on the tube
+
+// ---- palettes (as [r,g,b]) --------------------------------------------------
+const FOG   = [26, 27, 32];        // cold tunnel murk that far objects melt into
+const GRID_BOOST = [176, 238, 255];   // boost tint blended over the variant grid color
+
+// character palette
+const P = {
+  out:[26,18,30], skin:[233,183,138], skinsh:[201,142,99],
+  hair:[110,74,43], hairhi:[145,101,58],
+  gogf:[38,52,66], lens:[124,214,232], lenshi:[203,244,252],
+  scarf:[224,140,74], scarfsh:[188,102,46],
+  top:[184,196,196], topsh:[132,150,150],
+  pants:[58,110,116], pantssh:[40,80,86],
+  boot:[54,44,58],
+  cell:[43,108,255], cellgrid:[24,54,120], cellhi:[150,190,255], frame:[190,200,200],
+  grap:[210,250,214]
+};
+
+// ---- small utils ------------------------------------------------------------
+const clamp = (v,a,b)=> v<a?a:(v>b?b:v);
+const lerp  = (a,b,t)=> a+(b-a)*t;
+const rand  = (a,b)=> a+Math.random()*(b-a);
+const rint  = (a,b)=> (a+Math.random()*(b-a+1))|0;
+const pick  = arr => arr[(Math.random()*arr.length)|0];
+const lerpC = (a,b,t)=>[a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, a[2]+(b[2]-a[2])*t];
+const rgb   = (c,a=1)=> a>=1 ? `rgb(${c[0]|0},${c[1]|0},${c[2]|0})` : `rgba(${c[0]|0},${c[1]|0},${c[2]|0},${a})`;
+
+// ---- state ------------------------------------------------------------------
+const S = {
+  started:false, paused:false, muted:false, time:0,
+  cameraX:0, playerX:0, laneTarget:0, moveCd:0,
+  speed:BASE_SPEED, fov:FOV_BASE, fovKick:0,
+  distance:0,
+  boostT:0, boostCd:0, wing:0, grapple:0,
+  leanTarget:0, lean:0, runPhase:0, bob:0, floatY:0,
+  shake:0, flash:[0,0,0,0], gridBoost:0,
+  input:{ boost:false, glide:false, rotL:false, rotR:false, rotU:false, rotD:false },
+  objects:[], rungs:[], dust:[], parts:[],
+  spawnAcc:0, pillarAcc:0, balconyAcc:0,
+  variant:0,                        // index into VARIANTS — the tunnel you're running NOW
+  mode:"flat",                      // locomotion: "flat" corridor | "climb" shaft up | "fall" shaft down
+  modeT:1,                          // 0→1 settle after entering a shaft: eases the VP in from HORIZON
+  shaftA:0, shaftB:0,               // player position within the shaft cross-section
+  shaftCamA:0, shaftCamB:0,         // lagged camera pan (parallax), mirrors playerX/cameraX
+  climbing:false,                   // hugging a wall pipe in a CLIMB shaft
+  climbPipe:0, climbBlocked:false,  // CLIMB: current pipe index + blocked-by-balcony flag
+  _climbPrevL:false, _climbPrevR:false,   // edge-detect for pipe hops
+  onBalcony:null, walkT:0, walkExiting:false,  // WALK: balcony + camera-swing 0→1 (+ reverse)
+  walkX:0, walkZ:0,                 // position while walking a balcony deck (strafe, forward)
+
+  // ---- intersection phase machine ----
+  // "dive" -> "approach" -> "hub" -> "commit" -> "dive"   (or "hub" -> "crash" -> "gameover")
+  phase:"dive",
+  gate:null, nextGateDist: rand(150,190), intersectionsCleared:0,
+  ix:{
+    yaw:0, pitch:0, locked:-1, lockT:0, timer:HUB_TIMER, enterT:0,
+    entryK:1, entryZ0:0, fovAtEnter:FOV_BASE, charX0:VW/2, commitBack:0,
+    tubeVariants:[0,1,2,3,0],       // per-exit variant, copied from S.gate.exits at enterHub
+    entryVariant:0,                 // variant of the tunnel you came in through
+    tubeTypes:["flat","climb","fall","flat","flat"], // per-exit tube TYPE, from S.gate.types
+    entryMode:"flat",               // locomotion type of the tube you came in through
+    chosenExit:-1, commitT:0, startYaw:0, startPitch:0, targetYaw:0, targetPitch:0,
+    crashT:0
+  }
+};
+
+// projection helpers (read live state)
+const projX = (x,z)=> CX + (x - S.cameraX) * S.fov / z;
+const projY = (y,z)=> HORIZON - y * S.fov / z;
+const scaleAt = z => S.fov / z;
+const fogF = z => clamp((z - 5) / (Z_FAR - 5), 0, 1);   // 0 near → 1 far
+
+// shaft projection: same pinhole as projX/projY, but the vanishing point
+// shifts (up for CLIMB, down for FALL) and the camera pans by the player's
+// cross-section position (S.shaftCamA/B). Both ease back to the flat framing
+// as a gate nears (shaftGateBlend) so the chamber/hub handoff — which is drawn
+// in the flat projX/projY space — stays pixel-continuous.
+function shaftGateBlend(){
+  if (S.mode==="flat" || !S.gate) return 0;
+  return clamp(1 - (S.gate.z - GATE_TRIGGER_Z)/(GATE_APPROACH_Z*1.4), 0, 1);
+}
+function shaftVPY(){
+  if (S.mode==="flat") return HORIZON;
+  const base = S.mode==="climb" ? SHAFT_VP_UP : SHAFT_VP_DOWN;
+  // near a gate the shaft VP eases back to HORIZON (chamber/hub handoff); on
+  // ENTRY it eases IN from HORIZON (modeT settle) so the commit crossfade —
+  // which converges on HORIZON — lands without a vertical pop
+  const settle = 1 - Math.pow(1 - clamp(S.modeT,0,1), 3);
+  return lerp(HORIZON, lerp(base, HORIZON, shaftGateBlend()), settle);
+}
+const sprojX = (a,d)=> CX + (a - S.shaftCamA) * S.fov / d;
+const sprojY = (b,d)=> shaftVPY() - (b - S.shaftCamB) * S.fov / d;
+
+// ============================================================================
+//  AUDIO — tiny Web Audio synth, gated behind the first user gesture.
+// ============================================================================
+const A = { ctx:null, master:null };
+function initAudio(){
+  if (A.ctx) return;
+  try{
+    A.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    A.master = A.ctx.createGain();
+    A.master.gain.value = 0.5;
+    A.master.connect(A.ctx.destination);
+  }catch(e){ A.ctx = null; }
+}
+function blip(freq, dur=0.07, type="triangle", vol=0.18){
+  if(!A.ctx || S.muted) return;
+  const t=A.ctx.currentTime, o=A.ctx.createOscillator(), g=A.ctx.createGain();
+  o.type=type; o.frequency.value=freq;
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.linearRampToValueAtTime(vol,t+0.006);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  o.connect(g).connect(A.master); o.start(t); o.stop(t+dur+0.03);
+}
+function whoosh(){
+  if(!A.ctx || S.muted) return;
+  const t=A.ctx.currentTime, sr=A.ctx.sampleRate;
+  const buf=A.ctx.createBuffer(1, (sr*0.42)|0, sr), d=buf.getChannelData(0);
+  for(let i=0;i<d.length;i++){ const k=1-i/d.length; d[i]=(Math.random()*2-1)*k*k; }
+  const src=A.ctx.createBufferSource(); src.buffer=buf;
+  const f=A.ctx.createBiquadFilter(); f.type="bandpass"; f.Q.value=0.7;
+  f.frequency.setValueAtTime(280,t); f.frequency.exponentialRampToValueAtTime(2600,t+0.26);
+  const g=A.ctx.createGain();
+  g.gain.setValueAtTime(0.0001,t); g.gain.linearRampToValueAtTime(0.26,t+0.03);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+0.42);
+  src.connect(f).connect(g).connect(A.master); src.start(t); src.stop(t+0.44);
+}
+const sfxHit     = () => { blip(120,0.17,"square",0.24); blip(74,0.2,"sawtooth",0.12); };
+const sfxGlide   = () => { blip(784,0.28,"sine",0.11); blip(1175,0.28,"sine",0.07); };
+
+// ============================================================================
+//  WORLD SETUP
+// ============================================================================
+let vignette=null;
+
+function buildStatics(){
+  vignette = ctx.createRadialGradient(CX,VH*0.52,VH*0.35, CX,VH*0.52,VH*0.82);
+  vignette.addColorStop(0,"rgba(0,0,0,0)");
+  vignette.addColorStop(1,"rgba(0,0,0,0.5)");
+}
+
+function resetWorld(){
+  S.objects.length=0; S.rungs.length=0; S.dust.length=0; S.parts.length=0;
+  // grid rungs across the depth range
+  for(let z=Z_NEAR; z<Z_FAR; z+=1.15) S.rungs.push(z);
+  // warp dust
+  for(let i=0;i<90;i++) S.dust.push(newDust(rand(Z_NEAR,Z_FAR)));
+  // pre-seed scenery so the tunnel reads with depth from frame one
+  for(let i=0;i<9;i++){ spawnPillar(); S.objects[S.objects.length-1].z = rand(4,Z_FAR); }
+  S.spawnAcc=0; S.pillarAcc=0;
+}
+function newDust(z){
+  return { x: rand(-TUN_HW*0.95, TUN_HW*0.95), y: rand(-CAM_Y+0.05, TUN_CEIL-0.05), z };
+}
+
+// Hallways (flat "BASE" tunnels) are deliberately empty — no collectibles,
+// no obstacles, no rings. Only the wall lamps below dress the corridor.
+function spawnRow(){}
+// wall-mounted light fixtures — the tunnel's scenery. A housing strip laid
+// lengthwise along a wall with a glowing core; parallax + light pools give the
+// grey walls their sense of speed and place.
+function spawnPillar(){
+  if (S.gate && S.gate.z < 16) return;
+  const side = Math.random()<0.5 ? -1 : 1;
+  S.objects.push({ type:"pillar", x: side*TUN_HW, side, z:Z_FAR+rand(0,3),
+                   y: rand(-0.25, 0.8), len: rand(0.5,1.15),
+                   col: pick(VARIANTS[S.variant].lamps),
+                   phase: rand(0,6.28) });
+}
+
+// ============================================================================
+//  INTERSECTION / HUB — the 5 cube exits, and the tiny free-look 3D math
+//  needed to aim at them. Directions are world-space unit vectors; yaw/pitch
+//  describe where the player is currently looking, spherical-coords style.
+// ============================================================================
+const EXITS = [
+  { key:"fwd",   dir:[0,0,1],  yaw:0,           pitch:0,          label:"STRAIGHT", col:[255,208,74]  },
+  { key:"up",    dir:[0,1,0],  yaw:null,        pitch: Math.PI/2, label:"UP",       col:[111,211,232] },
+  { key:"down",  dir:[0,-1,0], yaw:null,        pitch:-Math.PI/2, label:"DOWN",     col:[196,120,255] },
+  { key:"left",  dir:[-1,0,0], yaw:-Math.PI/2,  pitch:0,          label:"LEFT",     col:[140,240,122] },
+  { key:"right", dir:[1,0,0],  yaw: Math.PI/2,  pitch:0,          label:"RIGHT",    col:[255,150,110] },
+];
+// Which tube TYPE each exit leads into, keyed by the locomotion mode you
+// ARRIVED in. The player always faces fwd in the hub and the entry tube stays
+// at the back, so "up/down/left/right" are fixed screen directions; only their
+// meaning changes. From the spec: walk in → up=climb, down=fall; fall in →
+// fwd=fall, down=flat; climb in → fwd=climb, down=flat. The remaining cells are
+// filled so every orientation always offers all three types somewhere.
+const EXIT_TYPES = {
+  flat:  { fwd:"flat",  up:"climb", down:"fall",  left:"flat", right:"flat" },
+  fall:  { fwd:"fall",  up:"climb", down:"flat",  left:"flat", right:"flat" },
+  climb: { fwd:"climb", up:"fall",  down:"flat",  left:"flat", right:"flat" },
+};
+const exitTypeFor = (mode, key)=> (EXIT_TYPES[mode]||EXIT_TYPES.flat)[key];
+const rollExitTypes = mode => EXITS.map(e => exitTypeFor(mode, e.key));
+
+const CUBE_CORNERS = (()=>{ const c=[]; for(const sx of[-1,1]) for(const sy of[-1,1]) for(const sz of[-1,1]) c.push([sx,sy,sz]); return c; })();
+const CUBE_EDGE_IDX = (()=>{
+  const e=[];
+  for(let i=0;i<CUBE_CORNERS.length;i++) for(let j=i+1;j<CUBE_CORNERS.length;j++){
+    let diff=0; for(let k=0;k<3;k++) if(CUBE_CORNERS[i][k]!==CUBE_CORNERS[j][k]) diff++;
+    if (diff===1) e.push([i,j]);
+  }
+  return e;
+})();
+
+const wrapAngle = a => { a = (a+Math.PI) % (2*Math.PI); if (a<0) a+=2*Math.PI; return a-Math.PI; };
+const lerpAngle = (a,b,t) => { let d=b-a; d -= Math.round(d/(2*Math.PI))*2*Math.PI; return a+d*t; };
+const lookVec = (yaw,pitch) => [Math.sin(yaw)*Math.cos(pitch), Math.sin(pitch), Math.cos(yaw)*Math.cos(pitch)];
+// any unit vector not parallel to d — used to build a tangent for portal rings
+function perp(d){
+  const up = Math.abs(d[1])<0.9 ? [0,1,0] : [1,0,0];
+  const x=d[1]*up[2]-d[2]*up[1], y=d[2]*up[0]-d[0]*up[2], z=d[0]*up[1]-d[1]*up[0];
+  const len=Math.hypot(x,y,z)||1;
+  return [x/len,y/len,z/len];
+}
+// world vector -> camera space, given current look yaw/pitch (inverse rotation).
+// The eye also drifts a little toward wherever you're currently looking. This
+// matters more than it sounds: with the eye fixed exactly at the room's
+// center, every tube's axis passes straight through it, so pure rotation can
+// never produce parallax — a tube's vanishing point is mathematically always
+// the centroid of its own mouth, no matter which way you look. Drifting the
+// eye off that center point is what lets *other* tubes skew into genuine
+// off-axis perspective as you turn toward one of them.
+// During the commit tween the camera also physically pushes toward the
+// chosen exit, rushing past it as everything else slides out of frame.
+// hub camera position in hub-world space (cube center = origin). During the
+// entry glide the camera starts back inside the tunnel mouth (S.gate.z is
+// eased toward -R by updateHub, so back = gate.z + R shrinks to 0) and slides
+// to the center; drift/push behave as before.
+function hubCamPos(){
+  const L = lookVec(S.ix.yaw, S.ix.pitch);
+  if (S.phase==="hub"){
+    const back = S.gate ? Math.max(0, S.gate.z + GATE_CHAMBER_R) : 0;
+    const dr = HUB_EYE_DRIFT * S.ix.entryK;   // drift ramps in with the glide, so
+    return [L[0]*dr, L[1]*dr, L[2]*dr - back]; // frame 1 matches the tunnel camera exactly
+  }
+  if (S.phase==="commit"){
+    const te = 1-Math.pow(1-clamp(S.ix.commitT/COMMIT_DUR,0,1),3);
+    // the eye-drift (and any leftover entry-back) hands off to the exit-push
+    // early in the tween, rather than stacking with it — avoids the offsets
+    // adding up and clipping through the tube walls mid-launch
+    const fade = Math.max(0, 1-te*2.5);
+    const ex = EXITS[S.ix.chosenExit];
+    const off = te * (GATE_CHAMBER_R + 3.8);   // pushes THROUGH the mouth, down the tube
+    return [ L[0]*HUB_EYE_DRIFT*fade + ex.dir[0]*off,
+             L[1]*HUB_EYE_DRIFT*fade + ex.dir[1]*off,
+             L[2]*HUB_EYE_DRIFT*fade + ex.dir[2]*off - S.ix.commitBack*fade ];
+  }
+  return [0,0,0];
+}
+function toCam(v){
+  const c = hubCamPos();
+  const x = v[0]-c[0], y = v[1]-c[1], z = v[2]-c[2];
+  const cy=Math.cos(S.ix.yaw), sy=Math.sin(S.ix.yaw);
+  const x1 = x*cy - z*sy, z1 = x*sy + z*cy, y1 = y;
+  const cp=Math.cos(S.ix.pitch), sp=Math.sin(S.ix.pitch);
+  return [x1, y1*cp - z1*sp, y1*sp + z1*cp];
+}
+// hub projection params ease between the tunnel's camera and the hub's own:
+// during the entry glide FOV/screen-center lerp from the tunnel values to
+// IX_FOV/IX_CY (the "coming to rest" zoom), and during commit they punch back
+// out toward the tunnel values so the crossfade lands on matching lenses.
+let HFOV = IX_FOV, HCY = IX_CY;
+function updateHubProj(){
+  if (S.phase==="hub"){
+    const k = S.ix.entryK;
+    HFOV = lerp(S.ix.fovAtEnter, IX_FOV, k);
+    HCY  = lerp(HORIZON, IX_CY, k);
+  } else if (S.phase==="commit"){
+    const te = 1-Math.pow(1-clamp(S.ix.commitT/COMMIT_DUR,0,1),3);
+    HFOV = lerp(IX_FOV, S.fov, te);   // land exactly on the tunnel's live lens
+    HCY  = lerp(IX_CY, HORIZON, te);
+  } else { HFOV = IX_FOV; HCY = IX_CY; }
+}
+function projHub(v){
+  const c = toCam(v);
+  if (c[2] < 0.05) return null;
+  const s = HFOV / c[2];
+  return { x: CX + c[0]*s, y: HCY - c[1]*s, s };
+}
+
+// ============================================================================
+//  INPUT
+// ============================================================================
+const flying = ()=> S.phase==="dive" || S.phase==="approach";
+function moveLane(dir){
+  if (!S.started || S.paused || S.moveCd>0 || !flying()) return;
+  const n = clamp(S.laneTarget + dir, -1, 1);
+  if (n !== S.laneTarget){ S.laneTarget = n; S.leanTarget = dir; S.moveCd = 0.11; blip(660,0.04,"square",0.06); }
+}
+function doBoost(){
+  if (!S.started || S.paused || S.boostCd>0 || S.boostT>0 || !flying()) return;
+  S.boostT = 1.1; S.boostCd = 1.7; S.fovKick = 62; S.shake = Math.min(S.shake+4,7);
+  S.gridBoost = 1; S.flash = [176,238,255,0.28]; whoosh();
+}
+function setGlide(on){
+  if (on && !flying()) return;
+  if (on && !S.input.glide && S.started && !S.paused) sfxGlide();
+  S.input.glide = on;
+}
+
+// ---- the grapple-commit: fire toward whichever exit is currently locked ----
+function tryCommit(){
+  if (S.phase!=="hub") return;
+  if (S.ix.locked<0){ blip(190,0.09,"square",0.1); return; }
+  S.phase = "commit";
+  S.ix.chosenExit = S.ix.locked;
+  S.ix.commitT = 0;
+  S.ix.startYaw = S.ix.yaw; S.ix.startPitch = S.ix.pitch;
+  const ex = EXITS[S.ix.chosenExit];
+  S.ix.targetPitch = ex.pitch;
+  S.ix.targetYaw = (ex.yaw===null) ? S.ix.yaw : ex.yaw;
+
+  // if the player fires mid-entry-glide, carry the remaining back-offset into
+  // the commit branch (where it fades out) instead of letting it snap to zero
+  S.ix.commitBack = S.gate ? Math.max(0, S.gate.z + GATE_CHAMBER_R) : 0;
+
+  // the world BECOMES the chosen exit's tunnel right now, before priming, so
+  // everything spawned/rendered under the tween is already the new variant —
+  // the tube you fly down and the tunnel that fades in are the same place
+  S.variant = S.ix.tubeVariants[S.ix.chosenExit];
+  // the locomotion type also becomes the chosen exit's — flat corridor, or a
+  // vertical CLIMB / FALL shaft — so the tube you fly down IS the world you
+  // land in (the commit tween already pitches the camera up/down for up/down)
+  S.mode = S.ix.tubeTypes[S.ix.chosenExit];
+  S.modeT = (S.mode==="flat") ? 1 : 0;   // shaft: ease the offset VP in from HORIZON
+
+  // prime the world now — it runs underneath the whole tween (see updateCommit)
+  // so it's already moving by the time it crossfades into view, no pop on cut
+  S.gate = null;
+  S.playerX=0; S.cameraX=0; S.laneTarget=0; S.leanTarget=0;
+  S.shaftA=0; S.shaftB=0; S.shaftCamA=0; S.shaftCamB=0;
+  S.spawnAcc=0; S.pillarAcc=0; S.balconyAcc=0; S.speed=0; S.fovKick=0;
+  S.objects.length = 0;
+  if (S.mode==="flat"){
+    for (let i=0;i<5;i++){ spawnPillar(); S.objects[S.objects.length-1].z = rand(10,Z_FAR); }
+  } else {
+    seedShaft();
+  }
+
+  whoosh();
+}
+
+function startGame(){
+  if (S.started) return;
+  initAudio();
+  if (A.ctx && A.ctx.state==="suspended") A.ctx.resume();
+  document.getElementById("start").classList.add("hidden");
+  S.started = true;
+}
+
+addEventListener("keydown", e=>{
+  const k=e.key.toLowerCase();
+  if (!S.started){ if(k===" "||k==="enter"){ e.preventDefault(); startGame(); } return; }
+  if (k==="p"){ togglePause(); return; }
+  if (k==="m"){ toggleMute(); return; }
+  if (S.paused) return;
+  if (S.phase==="gameover"){ if(k===" "||k==="enter"){ e.preventDefault(); restartRun(); } return; }
+  if (S.phase==="hub"){
+    if (k==="arrowleft"||k==="a"){ e.preventDefault(); S.input.rotL=true; }
+    else if (k==="arrowright"||k==="d"){ e.preventDefault(); S.input.rotR=true; }
+    else if (k==="arrowup"||k==="w"){ e.preventDefault(); S.input.rotU=true; }
+    else if (k==="arrowdown"||k==="s"){ e.preventDefault(); S.input.rotD=true; }
+    else if (k===" "){ e.preventDefault(); tryCommit(); }
+    return;
+  }
+  if (S.mode!=="flat"){                         // vertical shaft: 4-way steer
+    if (k==="arrowleft"||k==="a"){ e.preventDefault(); S.input.rotL=true; }
+    else if (k==="arrowright"||k==="d"){ e.preventDefault(); S.input.rotR=true; }
+    else if (k==="arrowup"||k==="w"){ e.preventDefault(); S.input.rotU=true; }
+    else if (k==="arrowdown"||k==="s"){ e.preventDefault(); S.input.rotD=true; }
+    else if (k===" "){ e.preventDefault(); doBoost(); }
+    return;
+  }
+  if (k===" "||k==="arrowup"||k==="w"){ e.preventDefault(); doBoost(); }
+  else if (k==="arrowleft"||k==="a") { e.preventDefault(); S.input.rotL=true; }   // analog steer
+  else if (k==="arrowright"||k==="d"){ e.preventDefault(); S.input.rotR=true; }
+  else if (k==="shift"||k==="arrowdown"||k==="s"){ e.preventDefault(); setGlide(true); }
+});
+addEventListener("keyup", e=>{
+  const k=e.key.toLowerCase();
+  if (S.phase==="hub" || S.mode!=="flat"){
+    if (k==="arrowleft"||k==="a") S.input.rotL=false;
+    else if (k==="arrowright"||k==="d") S.input.rotR=false;
+    else if (k==="arrowup"||k==="w") S.input.rotU=false;
+    else if (k==="arrowdown"||k==="s") S.input.rotD=false;
+    return;
+  }
+  if (k==="arrowleft"||k==="a") S.input.rotL=false;          // flat analog steer
+  else if (k==="arrowright"||k==="d") S.input.rotR=false;
+  else if (k==="shift"||k==="arrowdown"||k==="s") setGlide(false);
+});
+
+// pointer / touch
+if ("ontouchstart" in window || navigator.maxTouchPoints>0) document.body.classList.add("touch");
+const bind = (id, dn, up) => {
+  const el=document.getElementById(id);
+  el.addEventListener("pointerdown", e=>{ e.preventDefault(); dn&&dn(); });
+  if(up) el.addEventListener("pointerup", e=>{ e.preventDefault(); up(); });
+  if(up) el.addEventListener("pointercancel", e=>{ e.preventDefault(); up(); });
+  if(up) el.addEventListener("pointerleave", e=>{ if(e.buttons) up(); });
+};
+// left/right is a held flag in every mode now (hub look / shaft steer / flat analog)
+bind("bL", ()=>{ S.input.rotL=true; }, ()=>S.input.rotL=false);
+bind("bR", ()=>{ S.input.rotR=true; }, ()=>S.input.rotR=false);
+const steerable = ()=> S.phase==="hub" || S.mode!=="flat";
+bind("bB", ()=>{
+  if(!S.started){ startGame(); return; }
+  if(S.phase==="gameover"){ restartRun(); return; }
+  if(S.phase==="hub"){ tryCommit(); return; }
+  doBoost();
+});
+bind("bG", ()=>{ if(steerable()) S.input.rotU=true; else setGlide(true); },
+           ()=>{ S.input.rotU=false; setGlide(false); });
+
+document.getElementById("start").addEventListener("pointerdown", startGame);
+document.getElementById("gameover").addEventListener("pointerdown", ()=>{ if(S.phase==="gameover") restartRun(); });
+
+// drag-to-look, active only while suspended in a hub
+let dragging=false, lastPX=0, lastPY=0;
+const canvasEl = document.getElementById("game");
+canvasEl.addEventListener("pointerdown", e=>{
+  if (!S.started){ startGame(); return; }
+  if (S.phase==="hub"){ dragging=true; lastPX=e.clientX; lastPY=e.clientY; try{canvasEl.setPointerCapture(e.pointerId);}catch(err){} }
+});
+canvasEl.addEventListener("pointermove", e=>{
+  if (!dragging || S.phase!=="hub") return;
+  const dx=e.clientX-lastPX, dy=e.clientY-lastPY;
+  lastPX=e.clientX; lastPY=e.clientY;
+  const k = 0.006 * S.ix.entryK;   // look dampened while still gliding in
+  S.ix.yaw = wrapAngle(S.ix.yaw + dx*k);
+  S.ix.pitch = wrapAngle(S.ix.pitch - dy*k);
+});
+addEventListener("pointerup", ()=>dragging=false);
+addEventListener("pointercancel", ()=>dragging=false);
+
+function toggleMute(){ S.muted=!S.muted; document.getElementById("snd").textContent = S.muted?"♪̸":"♪";
+  document.getElementById("snd").style.opacity = S.muted?0.35:0.55; }
+document.getElementById("snd").addEventListener("click", toggleMute);
+function togglePause(){ S.paused=!S.paused; document.getElementById("pause").classList.toggle("hidden", !S.paused); }
+addEventListener("blur", ()=>{ if(S.started && !S.paused) togglePause(); });
+
+// ============================================================================
+//  UPDATE
+// ============================================================================
+function update(dt){
+  S.time += dt;
+
+  if (S.phase==="hub")    { updateHub(dt);    updateHUD("HUB");     return; }
+  if (S.phase==="commit") { updateCommit(dt); updateHUD("GRAPPLE"); return; }
+  if (S.phase==="crash")  { updateCrash(dt);  updateHUD("CRASH");   return; }
+  if (S.phase==="gameover"){ S.shake *= Math.pow(0.02,dt); updateHUD("OVER"); return; }
+
+  // --- timers & mode -------------------------------------------------------
+  if (S.moveCd>0) S.moveCd-=dt;
+  if (S.boostCd>0) S.boostCd-=dt;
+  if (S.boostT>0){ S.boostT-=dt; if(S.boostT<0)S.boostT=0; }
+  const boosting = S.boostT>0;
+  const gliding  = S.input.glide && !boosting && S.mode==="flat";
+  const mode = S.mode==="walk" ? "BALCONY"
+             : boosting ? "BOOST"
+             : S.mode==="climb" ? "CLIMB" : S.mode==="fall" ? "FALL"
+             : gliding ? "GLIDE" : "BASE";
+
+  // --- speed / fov (smoothed for that elastic surge) -----------------------
+  let gateSlow = 1;
+  if (S.gate && S.phase==="approach"){
+    const t = clamp(1-(S.gate.z-GATE_TRIGGER_Z)/(GATE_APPROACH_Z-GATE_TRIGGER_Z), 0, 1);
+    gateSlow = lerp(1, 0.5, t*t);
+  }
+  // per-mode travel speed: flat runs/boosts/glides; FALL is a gentle drift;
+  // CLIMB is gated by the pipe (0 when a balcony blocks it); WALK freezes the tube
+  let target;
+  if (S.mode==="flat")       target = BASE_SPEED*(boosting?3.0:gliding?0.5:1.0)*gateSlow;
+  else if (S.mode==="fall")  target = BASE_SPEED*(boosting?0.85:0.36)*gateSlow;   // gentle
+  else if (S.mode==="climb") target = BASE_SPEED*(S.climbBlocked?0:(boosting?1.0:0.62))*gateSlow;
+  else                       target = 0;   // walk: no tube motion while on a balcony
+  S.speed = lerp(S.speed, target, clamp(dt*(boosting?7:5),0,1));
+  S.fovKick = lerp(S.fovKick, boosting?55:0, clamp(dt*(boosting?10:6),0,1));
+  S.fov = FOV_BASE + S.fovKick;
+  S.gridBoost = lerp(S.gridBoost, boosting?1:0, clamp(dt*6,0,1));
+
+  S.distance += S.speed*dt;
+
+  if (S.mode==="flat"){
+    // --- ANALOG steering: hold left/right to slide across the wide floor ----
+    const steer = (S.input.rotR?1:0) - (S.input.rotL?1:0);
+    S.playerX = clamp(S.playerX + steer*6.0*dt, -TUN_HW*0.86, TUN_HW*0.86);
+    S.cameraX = lerp(S.cameraX, S.playerX, clamp(dt*6,0,1));
+    const leanFromVel = clamp((S.playerX - S.cameraX)*1.6, -1, 1);
+    S.lean = lerp(S.lean, clamp(steer*0.7 + leanFromVel, -1, 1), clamp(dt*9,0,1));
+
+    // --- character anim ----------------------------------------------------
+    S.wing = lerp(S.wing, gliding?1:0, clamp(dt*8,0,1));
+    S.grapple = lerp(S.grapple, boosting?1:0, clamp(dt*(boosting?16:8),0,1));
+    S.runPhase += dt * (6 + S.speed*0.9);
+    S.bob = Math.sin(S.runPhase*2)*1.2*(1-S.wing);
+    S.floatY = lerp(S.floatY, gliding? -9 : boosting? -2 : 0, clamp(dt*7,0,1));
+  } else if (S.mode==="walk"){
+    // --- walking on a balcony deck (own camera-swing sub-mode) -------------
+    updateWalk(dt);
+  } else {
+    // --- vertical shaft: FALL free-drift / CLIMB pipe-hop ------------------
+    updateShaftPlayer(dt);
+  }
+
+  // --- shake / flash -------------------------------------------------------
+  S.shake *= Math.pow(0.02, dt);
+  S.flash[3] *= Math.pow(0.008, dt);
+
+  // --- spawn / rungs / dust / objects ---------------------------------------
+  if (S.mode==="flat") stepTunnelWorld(dt); else stepShaftWorld(dt);
+
+  // --- particles -----------------------------------------------------------
+  stepParticles(dt);
+
+  // --- gate: spawn / approach / trigger -------------------------------------
+  updateGate(dt);
+
+  // --- HUD -----------------------------------------------------------------
+  updateHUD(mode);
+}
+function stepTunnelWorld(dt){
+  // --- spawn (tied to distance so density is speed-independent) ------------
+  S.spawnAcc += S.speed*dt;
+  while (S.spawnAcc > 2.3){ S.spawnAcc -= 2.3; spawnRow(); }
+  S.pillarAcc += S.speed*dt;
+  while (S.pillarAcc > 2.9){ S.pillarAcc -= 2.9; spawnPillar(); }
+
+  // --- rungs scroll --------------------------------------------------------
+  const maxZ = Math.max(...S.rungs, Z_NEAR);
+  for (let i=0;i<S.rungs.length;i++){
+    S.rungs[i] -= S.speed*dt;
+    if (S.rungs[i] < Z_NEAR) S.rungs[i] += Math.ceil((maxZ-Z_NEAR)/1.15)*1.15 + 1.15;
+  }
+
+  // --- dust ----------------------------------------------------------------
+  for (const d of S.dust){
+    d.z -= S.speed*dt;
+    if (d.z < Z_NEAR){ Object.assign(d, newDust(Z_FAR+rand(0,6))); }
+  }
+
+  // --- objects: move, resolve at the player plane, cull past camera --------
+  const objs = S.objects;
+  for (let i=objs.length-1; i>=0; i--){
+    const o = objs[i];
+    const prevZ = o.z;
+    o.z -= S.speed*dt;
+    if (o.blink!==undefined) o.blink += dt;
+
+    if (o.z < Z_NEAR) objs.splice(i,1);
+  }
+  // far → near so nearer objects paint on top
+  objs.sort((a,b)=> b.z - a.z);
+}
+
+// ---- vertical shaft world -------------------------------------------------
+// The shaft is a ROUND cylinder (radius TUN_R). Balconies are big hexagonal
+// platforms that jut inward from the wall at an angle `ang`, reaching to inner
+// radius `rin` — modelled on the concept art (interlocking triangular masses).
+// They stream toward the camera by depth `d`. The diver moves freely anywhere
+// in the circular cross-section (shaftA/shaftB); reaching a balcony's inner
+// nose auto-latches it for score. Hugging the wall near a pipe = climbing.
+// the inner nose of a balcony — the point the diver reaches to grab it
+function balconyAnchor(o){
+  const [a,b] = polar(o.ang, o.rin*0.82);
+  return { a, b };
+}
+// 1–3 hexagonal balconies at one level, spread around the tube so they
+// interlock (never more than 3), with organic angle/size jitter
+function spawnBalconyLevel(z){
+  const n = rint(1,3);
+  const base = rand(0, 6.283);
+  for (let i=0;i<n;i++){
+    const ang = base + i*(6.283/n) + rand(-0.28,0.28);
+    S.objects.push({ type:"balcony", d: z + rand(-0.4,0.4), ang,
+      rin: TUN_R*rand(0.3,0.44), aw: rand(0.5,0.72),
+      w: rand(0.9,1.15), grabbed:false, seed: rand(0,6.283) });
+  }
+}
+function seedShaft(){
+  S.objects.length = 0;
+  for (let k=0;k<9;k++) spawnBalconyLevel(Z_NEAR + 2 + k*BALCONY_GAP);
+  if (S.dust.length===0) for(let i=0;i<90;i++) S.dust.push(newDust(rand(Z_NEAR,Z_FAR)));
+}
+function stepShaftWorld(dt){
+  // spawn balcony levels tied to distance so density is speed-independent
+  S.balconyAcc += S.speed*dt;
+  while (S.balconyAcc > BALCONY_GAP){ S.balconyAcc -= BALCONY_GAP; spawnBalconyLevel(Z_FAR + rand(0,2)); }
+
+  // rungs (wall speed-hoops) + warp dust scroll
+  const maxZ = Math.max(...S.rungs, Z_NEAR);
+  for (let i=0;i<S.rungs.length;i++){
+    S.rungs[i] -= S.speed*dt;
+    if (S.rungs[i] < Z_NEAR) S.rungs[i] += Math.ceil((maxZ-Z_NEAR)/1.15)*1.15 + 1.15;
+  }
+  for (const du of S.dust){
+    du.z -= S.speed*dt;
+    if (du.z < Z_NEAR){ Object.assign(du, newDust(Z_FAR+rand(0,6))); }
+  }
+
+  const pa = S.shaftA, pb = S.shaftB, objs = S.objects;
+  const pr = Math.hypot(pa, pb), pang = Math.atan2(pb, pa);
+
+  // CLIMB: is a balcony blocking the pipe you're on, just above you? If so the
+  // ascent halts at its underside (update sets speed→0) until you hop pipes.
+  if (S.mode==="climb"){
+    const P = SHAFT_PIPES[S.climbPipe];
+    S.climbing = true;
+    let blocked = false;
+    for (const o of objs){
+      if (o.type!=="balcony") continue;
+      if (Math.abs(wrapAngle(o.ang - P.ang)) < o.aw + 0.12 && o.d > Z_HIT+0.4 && o.d < Z_HIT + 4.2){
+        blocked = true; break;
+      }
+    }
+    S.climbBlocked = blocked;
+  } else {
+    S.climbing = false;
+  }
+
+  // balconies: move; FALL lands on a deck you're over → walk sub-mode; cull
+  for (let i=objs.length-1;i>=0;i--){
+    const o = objs[i];
+    if (o.type!=="balcony"){ objs.splice(i,1); continue; }
+    o.d -= S.speed*dt;
+    if (S.mode==="fall" && !o.grabbed && o.d < Z_HIT+0.9 && o.d > Z_HIT-0.6){
+      // land only if the diver is actually over the deck (radius + angle)
+      if (pr > o.rin*0.7 && pr < TUN_R*1.02 && Math.abs(wrapAngle(pang - o.ang)) < o.aw){
+        o.grabbed = true;
+        enterWalk(o);
+      }
+    }
+    if (o.d < Z_NEAR) objs.splice(i,1);
+  }
+  objs.sort((a,b)=> b.d - a.d);
+}
+function updateShaftPlayer(dt){
+  if (S.modeT<1) S.modeT = Math.min(1, S.modeT + dt/0.8);   // settle the VP in
+  const gb = shaftGateBlend();
+  if (S.mode==="climb"){
+    // CLIMB: locked to a pipe. Tap L/R to hop to the angular-neighbour pipe;
+    // the cross-section eases to the pipe's wall position.
+    const N = SHAFT_PIPES.length;
+    if (S.input.rotR && !S._climbPrevR) { S.climbPipe = (S.climbPipe+1)%N; blip(760,0.05,"square",0.08); }
+    if (S.input.rotL && !S._climbPrevL) { S.climbPipe = (S.climbPipe-1+N)%N; blip(760,0.05,"square",0.08); }
+    S._climbPrevR = S.input.rotR; S._climbPrevL = S.input.rotL;
+    const P = SHAFT_PIPES[S.climbPipe];
+    const [ta,tb] = polar(P.ang, P.r*TUN_R*0.9);
+    S.shaftA = lerp(S.shaftA, ta, clamp(dt*9,0,1));
+    S.shaftB = lerp(S.shaftB, tb, clamp(dt*9,0,1));
+  } else {
+    // FALL: free 2D drift, clamped to the circular cross-section
+    const sp = 4.2;
+    if (S.input.rotL) S.shaftA -= sp*dt;
+    if (S.input.rotR) S.shaftA += sp*dt;
+    if (S.input.rotU) S.shaftB += sp*dt;
+    if (S.input.rotD) S.shaftB -= sp*dt;
+    const rr = Math.hypot(S.shaftA, S.shaftB), rmax = TUN_R*0.9;
+    if (rr > rmax){ S.shaftA *= rmax/rr; S.shaftB *= rmax/rr; }
+  }
+  // camera follows the diver but is CLAMPED to PAN_MAX so the tube edge never
+  // leaves the screen (no void). Past the clamp the diver slides off-centre
+  // toward the wall/pipe. Un-pans (rec) as an intersection nears for the handoff.
+  const rec = 1-gb;
+  let ca = S.shaftA*rec, cb = S.shaftB*rec;
+  const cm = Math.hypot(ca, cb);
+  if (cm > PAN_MAX){ ca *= PAN_MAX/cm; cb *= PAN_MAX/cm; }
+  S.shaftCamA = lerp(S.shaftCamA, ca, clamp(dt*6,0,1));
+  S.shaftCamB = lerp(S.shaftCamB, cb, clamp(dt*6,0,1));
+  // pose: FALL flies with wings open; CLIMB reaches up (grapple-ready)
+  S.wing = lerp(S.wing, S.mode==="fall"?1:0, clamp(dt*8,0,1));
+  S.grapple = lerp(S.grapple, S.mode==="climb"?0.55:0, clamp(dt*6,0,1));
+  S.runPhase += dt*3;
+  S.bob = Math.sin(S.runPhase*2)*0.6;
+  S.floatY = lerp(S.floatY, 0, clamp(dt*6,0,1));
+  S.lean = lerp(S.lean, clamp((S.shaftA - S.shaftCamA)*-2.0, -1, 1), clamp(dt*8,0,1));
+}
+
+// ---- balcony walk sub-mode: land on a deck while falling, the camera swings
+// from looking-down-the-tube to a flat horizon view; walk across; step off the
+// far (inner) edge and the camera swings back down and you resume falling. The
+// swing is the walkT crossfade between the frozen shaft and the deck view.
+const DECK_LEN = 8.0;    // forward extent of a balcony deck (world units)
+const DECK_HW  = 3.4;    // half-width of the deck
+function enterWalk(o){
+  S.mode = "walk"; S.onBalcony = o; S.walkExiting = false;
+  S.walkT = 0; S.walkX = 0; S.walkZ = 0.8;
+  S.speed = 0; S.wing = 0; S.grapple = 0;
+  o.d = Z_HIT;             // pin the balcony at the player plane
+  S.flash=[255,235,170,0.18]; blip(300,0.14,"sine",0.18);
+}
+function updateWalk(dt){
+  if (S.walkExiting){
+    S.walkT = Math.max(0, S.walkT - dt/0.5);        // swing back down to the tube
+    S.walkZ += 5*dt;                                 // keep stepping off
+    if (S.walkT <= 0){                               // ...then resume falling
+      const o = S.onBalcony;
+      S.mode="fall"; S.modeT=1; S.onBalcony=null; S.walkExiting=false;
+      if (o){ const [a,b]=polar(o.ang, o.rin*0.65); S.shaftA=a; S.shaftB=b; }
+      S.shaftCamA=0; S.shaftCamB=0; S.speed=BASE_SPEED*0.36;
+    }
+    return;
+  }
+  S.walkT = Math.min(1, S.walkT + dt/0.55);          // swing up to the horizon
+  const fwd = (S.input.rotU?1:0) - (S.input.rotD?1:0);
+  const str = (S.input.rotR?1:0) - (S.input.rotL?1:0);
+  S.walkZ = Math.max(0, S.walkZ + fwd*3.4*dt);
+  S.walkX = clamp(S.walkX + str*3.4*dt, -DECK_HW*0.92, DECK_HW*0.92);
+  S.lean = lerp(S.lean, str*0.5, clamp(dt*9,0,1));
+  S.runPhase += dt*(5 + Math.abs(fwd)*7);
+  S.bob = Math.sin(S.runPhase*2)*1.1*Math.abs(fwd);
+  S.wing = lerp(S.wing, 0, clamp(dt*8,0,1));
+  if (S.walkZ > DECK_LEN) S.walkExiting = true;       // stepped off the far edge
+}
+
+function stepParticles(dt){
+  for (let i=S.parts.length-1;i>=0;i--){
+    const p=S.parts[i];
+    p.life-=dt;
+    if (p.life<=0){ S.parts.splice(i,1); continue; }
+    p.x+=p.vx*dt; p.y+=p.vy*dt; p.vy+=p.g*dt; p.vx*=0.98;
+  }
+}
+
+// ============================================================================
+//  GATE / HUB STATE MACHINE
+// ============================================================================
+function updateGate(dt){
+  if (!S.gate){
+    if (S.distance >= S.nextGateDist) S.gate = { z: Z_FAR + 6, exits: rollExitVariants(), types: rollExitTypes(S.mode) };
+    return;
+  }
+  S.gate.z -= S.speed*dt;
+  if (S.phase==="dive" && S.gate.z < GATE_APPROACH_Z){
+    S.phase = "approach";
+    // drop everything that hasn't passed the chamber mouth yet — nothing may
+    // be left floating inside the room the player is about to fly into
+    S.objects = S.objects.filter(o => o.z < S.gate.z - 0.5);
+    prepHub();
+  }
+  if (S.gate.z < GATE_TRIGGER_Z) enterHub();
+}
+
+// called once as soon as a gate enters "approach" — resets the hub look to
+// dead ahead (STRAIGHT pre-aimed) so the entry glide starts from a known pose
+function prepHub(){
+  S.ix.yaw = 0; S.ix.pitch = 0;
+  S.ix.locked = 0; S.ix.lockT = 0;
+  S.ix.enterT = 0;
+}
+function enterHub(){
+  S.phase = "hub";
+  S.ix.timer = HUB_TIMER;
+  S.ix.lockT = 0;
+  S.ix.enterT = 0; S.ix.entryK = 0;
+  S.ix.entryZ0 = S.gate ? S.gate.z : GATE_TRIGGER_Z;   // glide start depth
+  S.ix.fovAtEnter = S.fov;                             // lens handoff start
+  S.ix.charX0 = (S.mode==="flat") ? CX + (S.playerX - S.cameraX) * scaleAt(Z_CHAR)
+                                  : sprojX(S.shaftA, Z_CHAR);
+  S.ix.tubeVariants = (S.gate && S.gate.exits) ? S.gate.exits.slice() : rollExitVariants();
+  S.ix.entryVariant = S.variant;                       // the tunnel behind you
+  S.ix.tubeTypes = (S.gate && S.gate.types) ? S.gate.types.slice() : rollExitTypes(S.mode);
+  S.ix.entryMode = S.mode;                              // the tube type behind you
+  S.objects.length = 0;                                // room must be empty
+  S.input.rotL = S.input.rotR = S.input.rotU = S.input.rotD = false;
+  S.wing = 0; S.boostT = 0; S.boostCd = 0; S.shake = 0;
+  blip(140,0.22,"sine",0.16);
+}
+
+// scrolls only the tunnel dressing (rungs + dust) by a raw world-space delta —
+// used by the entry glide so the fading tunnel underlay moves in exact
+// lockstep with the hub camera instead of freezing mid-crossfade
+function scrollDressing(d){
+  const maxZ = Math.max(...S.rungs, Z_NEAR);
+  for (let i=0;i<S.rungs.length;i++){
+    S.rungs[i] -= d;
+    if (S.rungs[i] < Z_NEAR) S.rungs[i] += Math.ceil((maxZ-Z_NEAR)/1.15)*1.15 + 1.15;
+  }
+  for (const du of S.dust){
+    du.z -= d;
+    if (du.z < Z_NEAR) Object.assign(du, newDust(Z_FAR+rand(0,6)));
+  }
+}
+
+function updateHubLook(dt){
+  const rs = 1.7 * S.ix.entryK;   // look dampened while still gliding in
+  if (S.input.rotL) S.ix.yaw -= rs*dt;
+  if (S.input.rotR) S.ix.yaw += rs*dt;
+  if (S.input.rotU) S.ix.pitch += rs*dt;
+  if (S.input.rotD) S.ix.pitch -= rs*dt;
+  S.ix.yaw = wrapAngle(S.ix.yaw);
+  S.ix.pitch = wrapAngle(S.ix.pitch);
+
+  const L = lookVec(S.ix.yaw, S.ix.pitch);
+  let best=-1, bestDot=-1;
+  for (let i=0;i<EXITS.length;i++){
+    const d = EXITS[i].dir, dot = L[0]*d[0]+L[1]*d[1]+L[2]*d[2];
+    if (dot>bestDot){ bestDot=dot; best=i; }
+  }
+  const wasLocked = S.ix.locked;
+  S.ix.locked = bestDot > 0.93 ? best : -1;
+  if (S.ix.locked>=0 && S.ix.locked!==wasLocked) blip(880,0.05,"sine",0.11);
+  S.ix.lockT = S.ix.locked>=0 ? S.ix.lockT+dt : 0;
+}
+
+function updateHub(dt){
+  S.ix.enterT += dt;
+  // ---- entry glide: fly the last stretch of tunnel INTO the cube center ----
+  // S.gate.z keeps easing from the trigger depth down to -R (mouth passes
+  // behind the camera), which drives both the hub camera's back-offset
+  // (hubCamPos) and the tunnel underlay's chamber geometry — one motion,
+  // two renderers, zero seam.
+  S.ix.entryK = 1 - Math.pow(1 - clamp(S.ix.enterT/HUB_ENTRY_DUR, 0, 1), 3);
+  if (S.gate){
+    const prev = S.gate.z;
+    S.gate.z = lerp(S.ix.entryZ0, -GATE_CHAMBER_R, S.ix.entryK);
+    if (prev > S.gate.z) scrollDressing(prev - S.gate.z);
+  }
+  updateHubLook(dt);
+  S.shake *= Math.pow(0.02, dt);
+  if (S.ix.entryK >= 1){                       // timer holds until you've come to rest
+    S.ix.timer -= dt;
+    if (S.ix.timer <= 0){ S.ix.timer = 0; startCrash(); }
+  }
+}
+
+// the commit tween rotates to face the exit exactly while the tunnel world
+// keeps running underneath the whole time — by the time it crossfades into
+// view (see render()) it's already alive and moving, so the cut is invisible
+function updateCommit(dt){
+  S.ix.commitT += dt;
+  const t = clamp(S.ix.commitT/COMMIT_DUR, 0, 1);
+  const te = 1-Math.pow(1-t,3);
+  S.ix.yaw   = wrapAngle(lerpAngle(S.ix.startYaw,   S.ix.targetYaw,   te));
+  S.ix.pitch = wrapAngle(lerpAngle(S.ix.startPitch, S.ix.targetPitch, te));
+  S.shake = 2 + te*5;
+
+  S.speed = lerp(S.speed, BASE_SPEED*2.1, clamp(dt*5,0,1));
+  S.fovKick = lerp(S.fovKick, 70, clamp(dt*6,0,1));
+  S.fov = FOV_BASE + S.fovKick;
+  S.distance += S.speed*dt;
+  if (S.mode==="flat"){ stepTunnelWorld(dt); }
+  else { stepShaftWorld(dt); if (S.modeT<1) S.modeT = Math.min(1, S.modeT + dt/0.8); }
+  stepParticles(dt);
+
+  if (t>=1) finishCommit();
+}
+
+function finishCommit(){
+  S.phase = "dive";
+  S.intersectionsCleared++;
+  S.nextGateDist = S.distance + rand(210,260);
+}
+
+function startCrash(){
+  S.phase = "crash";
+  S.ix.crashT = 0;
+  S.shake = 9; S.flash = [255,60,50,0.5];
+  sfxHit();
+  burst(CX, IX_CY, [255,90,70], 26);
+}
+function updateCrash(dt){
+  S.ix.crashT += dt;
+  S.shake *= Math.pow(0.02, dt);
+  S.flash[3] *= Math.pow(0.01, dt);
+  stepParticles(dt);
+  if (S.ix.crashT > 1.15) endRun();
+}
+function endRun(){
+  S.phase = "gameover";
+  document.getElementById("finalDist").textContent = (S.distance|0) + " m";
+  document.getElementById("finalCross").textContent = S.intersectionsCleared;
+  document.getElementById("gameover").classList.remove("hidden");
+}
+function restartRun(){
+  document.getElementById("gameover").classList.add("hidden");
+  S.phase = "dive";
+  S.distance=0;
+  S.speed=BASE_SPEED; S.fov=FOV_BASE; S.fovKick=0;
+  S.playerX=0; S.cameraX=0; S.laneTarget=0; S.leanTarget=0; S.lean=0;
+  S.boostT=0; S.boostCd=0; S.wing=0; S.grapple=0;
+  S.shake=0; S.flash=[0,0,0,0]; S.gridBoost=0;
+  S.gate=null; S.nextGateDist=S.distance+rand(150,190);
+  S.intersectionsCleared=0;
+  S.variant=0; S.ix.tubeVariants=[0,1,2,3,0]; S.ix.entryVariant=0;
+  S.mode="flat"; S.modeT=1; S.shaftA=0; S.shaftB=0; S.shaftCamA=0; S.shaftCamB=0; S.balconyAcc=0;
+  S.ix.tubeTypes=["flat","climb","fall","flat","flat"]; S.ix.entryMode="flat";
+  S.ix.locked=-1; S.ix.lockT=0; S.ix.entryK=1; S.ix.commitBack=0;
+  resetWorld();
+}
+
+function burst(x,y,col,n){
+  for(let i=0;i<n;i++){
+    const a=rand(0,6.28), s=rand(20,120);
+    S.parts.push({ x,y, vx:Math.cos(a)*s, vy:Math.sin(a)*s-30, g:180,
+                   life:rand(0.3,0.7), col, size:rand(1,2.6), kind:0 });
+  }
+}
+function hsl2rgb(h,s,l){
+  h/=360; const q=l<0.5?l*(1+s):l+s-l*s, p=2*l-q;
+  const f=t=>{ t=(t+1)%1; if(t<1/6)return p+(q-p)*6*t; if(t<1/2)return q; if(t<2/3)return p+(q-p)*(2/3-t)*6; return p; };
+  return [f(h+1/3)*255, f(h)*255, f(h-1/3)*255];
+}
+
+// ============================================================================
+//  RENDER
+// ============================================================================
+function render(){
+  // clear to tunnel dark
+  ctx.fillStyle = "#0a0a10"; ctx.fillRect(0,0,VW,VH);
+
+  ctx.save();
+  // screen shake
+  if (S.shake>0.05){ ctx.translate((Math.random()*2-1)*S.shake,(Math.random()*2-1)*S.shake); }
+
+  if (S.phase==="hub" && S.ix.entryK < 1){
+    // entry glide: the tunnel scene keeps rendering underneath (its chamber
+    // geometry is driven by the same easing S.gate.z as the hub camera), and
+    // the hub scene fades in on top — two matched cameras, one motion
+    renderTunnelScene();
+    ctx.save(); ctx.globalAlpha = S.ix.entryK; renderHub(); ctx.restore();
+  } else if (S.phase==="hub" || S.phase==="crash" || S.phase==="gameover"){
+    renderHub();
+  } else if (S.phase==="commit"){
+    const t = clamp(S.ix.commitT/COMMIT_DUR, 0, 1);
+    if (t < COMMIT_FADE_START){
+      renderHub();
+    } else {
+      const fa = (t-COMMIT_FADE_START)/(1-COMMIT_FADE_START);
+      renderTunnelScene();
+      ctx.save(); ctx.globalAlpha = 1-fa; renderHub(); ctx.restore();
+    }
+  } else {
+    // dive + approach: pure tunnel rendering — the intersection ahead is real
+    // tunnel-space geometry (drawChamber), so the approach needs no overlay
+    renderTunnelScene();
+  }
+
+  ctx.restore();
+
+  // flash + vignette (screen-space, above shake)
+  if (S.flash[3] > 0.01){
+    ctx.fillStyle = rgb(S.flash, S.flash[3]); ctx.fillRect(0,0,VW,VH);
+  }
+  ctx.fillStyle = vignette; ctx.fillRect(0,0,VW,VH);
+
+  if (!S.started){ ctx.fillStyle="rgba(6,4,10,0.25)"; ctx.fillRect(0,0,VW,VH); }
+}
+
+function renderTunnelScene(){
+  if (S.mode==="flat"){
+    drawTunnel();
+    drawGrid();
+    drawDust();
+    for (const o of S.objects){
+      if (o.type==="pillar") drawPillar(o);   // hallways carry scenery only
+    }
+    if (S.phase!=="hub") drawCharacter("tunnel");
+  } else if (S.mode==="walk"){
+    // camera swing: the frozen tube (walkT→0) crossfades to the deck (walkT→1)
+    if (S.walkT < 0.999){
+      ctx.save(); ctx.globalAlpha = clamp(1-S.walkT*1.3,0,1);
+      drawShaft(); drawShaftDust();
+      for (const o of S.objects) if (o.type==="balcony") drawBalcony(o);
+      drawCharacter("shaft");
+      ctx.restore();
+    }
+    if (S.walkT > 0.001){
+      ctx.save(); ctx.globalAlpha = clamp(S.walkT*1.3,0,1);
+      drawBalconyWalk();
+      drawCharacter("walk");
+      ctx.restore();
+    }
+  } else {
+    // vertical CLIMB / FALL shaft — same scene, re-skinned
+    drawShaft();
+    drawShaftDust();
+    for (const o of S.objects) if (o.type==="balcony") drawBalcony(o);
+    if (S.phase!=="hub") drawCharacter("shaft");
+  }
+  drawParticles();
+}
+
+// ============================================================================
+//  TUNNEL — the grey corridor. Four surfaces filled in fog-shaded depth bands
+//  converging on the vanishing point; hoop seams ride the rung scroll so the
+//  walls visibly stream past. When a crossing is pending, the walls stop at
+//  S.gate.z and open into the chamber interior (drawChamber) — the
+//  intersection is real tunnel-space geometry long before the phase flips.
+// ============================================================================
+const TUN_BANDS = (()=>{ const a=[Z_NEAR]; let z=Z_NEAR; while(z<Z_FAR){ z*=1.45; a.push(Math.min(z,Z_FAR)); } return a; })();
+// per-surface differential shading, parameterized by the active variant
+const tunShade = (V, bright, fog)=> lerpC([V.wall[0]*bright, V.wall[1]*bright, V.wall[2]*bright], V.dark, fog);
+
+function drawTunnel(){
+  const V = VARIANTS[S.variant];
+  const gz = S.gate ? S.gate.z : Infinity;
+  // chamber interior first — it's beyond the tunnel mouth, so it paints under
+  if (S.gate && gz < Z_FAR) drawChamber(gz);
+  const zEnd = Math.min(gz, Z_FAR);
+  if (zEnd <= Z_NEAR + 0.01) return;          // mouth already behind the camera
+
+  // far cap when no chamber ahead: the tunnel melts into dark
+  if (zEnd >= Z_FAR){
+    const l=projX(-TUN_HW,Z_FAR), r=projX(TUN_HW,Z_FAR);
+    const t=projY(TUN_CEIL,Z_FAR), b=projY(-CAM_Y,Z_FAR);
+    ctx.fillStyle = rgb(V.dark);
+    ctx.fillRect(l,t,r-l,b-t);
+  }
+
+  // ---- the four surfaces, far → near, fog-shaded bands ----
+  for (let i=TUN_BANDS.length-2; i>=0; i--){
+    const z0=TUN_BANDS[i], z1=Math.min(TUN_BANDS[i+1], zEnd);
+    if (z0 >= zEnd) continue;
+    const fog = fogF((z0+z1)/2)*0.92;
+    const l0=projX(-TUN_HW,z0), r0=projX(TUN_HW,z0), t0=projY(TUN_CEIL,z0), b0=projY(-CAM_Y,z0);
+    const l1=projX(-TUN_HW,z1), r1=projX(TUN_HW,z1), t1=projY(TUN_CEIL,z1), b1=projY(-CAM_Y,z1);
+    // ceiling
+    ctx.fillStyle = rgb(tunShade(V, V.bright.ceil, fog));
+    ctx.beginPath(); ctx.moveTo(l0,t0); ctx.lineTo(r0,t0); ctx.lineTo(r1,t1); ctx.lineTo(l1,t1); ctx.closePath(); ctx.fill();
+    // floor
+    ctx.fillStyle = rgb(tunShade(V, V.bright.floor, fog));
+    ctx.beginPath(); ctx.moveTo(l0,b0); ctx.lineTo(r0,b0); ctx.lineTo(r1,b1); ctx.lineTo(l1,b1); ctx.closePath(); ctx.fill();
+    // left / right walls
+    ctx.fillStyle = rgb(tunShade(V, V.bright.wall, fog));
+    ctx.beginPath(); ctx.moveTo(l0,t0); ctx.lineTo(l0,b0); ctx.lineTo(l1,b1); ctx.lineTo(l1,t1); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(r0,t0); ctx.lineTo(r0,b0); ctx.lineTo(r1,b1); ctx.lineTo(r1,t1); ctx.closePath(); ctx.fill();
+  }
+
+  // ---- corner edges (converging guide lines that sell the box) ----
+  const zN = Z_NEAR, zF = zEnd;
+  ctx.strokeStyle = rgb(lerpC(V.wall,[0,0,0],0.45), 0.8);
+  ctx.lineWidth = 1;
+  for (const [x,y] of [[-TUN_HW,TUN_CEIL],[TUN_HW,TUN_CEIL],[-TUN_HW,-CAM_Y],[TUN_HW,-CAM_Y]]){
+    ctx.beginPath();
+    ctx.moveTo(projX(x,zN), projY(y,zN));
+    ctx.lineTo(projX(x,zF), projY(y,zF));
+    ctx.stroke();
+  }
+
+  // ---- hoop seams riding the rung scroll: walls stream past at speed ----
+  for (const z of S.rungs){
+    if (z >= zEnd || z > 34) continue;
+    const a = clamp((1-fogF(z))*0.30, 0.03, 0.30);
+    ctx.strokeStyle = rgb(lerpC(V.wall,[255,255,255],0.18), a);
+    ctx.lineWidth = clamp(scaleAt(z)*0.008, 0.5, 1.4);
+    const l=projX(-TUN_HW,z), r=projX(TUN_HW,z), t=projY(TUN_CEIL,z), b=projY(-CAM_Y,z);
+    ctx.beginPath();
+    ctx.moveTo(l,b); ctx.lineTo(l,t); ctx.lineTo(r,t); ctx.lineTo(r,b);
+    ctx.stroke();
+  }
+
+  // ---- ceiling light strip down the center, with a soft glow ----
+  const cs0x=projX(0,zN), cs0y=projY(TUN_CEIL,zN), cs1x=projX(0,zF), cs1y=projY(TUN_CEIL,zF);
+  ctx.globalCompositeOperation="lighter";
+  ctx.strokeStyle = rgb(V.strip, 0.10); ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.moveTo(cs0x,cs0y); ctx.lineTo(cs1x,cs1y); ctx.stroke();
+  ctx.strokeStyle = rgb(V.strip, 0.32+0.06*Math.sin(S.time*2.1)); ctx.lineWidth = 1.4;
+  ctx.beginPath(); ctx.moveTo(cs0x,cs0y); ctx.lineTo(cs1x,cs1y); ctx.stroke();
+  ctx.globalCompositeOperation="source-over";
+}
+
+// ---- the intersection chamber, rendered in TUNNEL space -------------------
+// Same pinhole projection as the corridor, so the approach is pixel-continuous:
+// the walls literally end at gz and you look into the cube — far wall, side
+// walls, floor and ceiling all fog-shaded, with five TRUE-SIZE doorways
+// glowing in their destination tunnels' signature colors (the STRAIGHT one
+// showing its actual corridor). By the trigger the room fills the view, and
+// the hub camera takes over from the exact same vantage point.
+function drawChamber(gz){
+  const R = GATE_CHAMBER_R;
+  const zNear = Math.max(gz, 0.12), zFarW = gz + 2*R;
+  if (zFarW < 0.15) return;
+  const anticip = clamp(1 - gz/(GATE_APPROACH_Z*1.6), 0, 1); // glow ramps as you close in
+  const CHAM = [96, 102, 116];                              // slightly cooler grey than the corridor
+  const shade = (bright, fog)=> lerpC([CHAM[0]*bright, CHAM[1]*bright, CHAM[2]*bright], TUN_DARK, fog);
+  const fogAt = z => clamp((Math.max(z,0.15) - 2) / 26, 0, 1)*0.85;
+
+  // ---- far wall (with the STRAIGHT exit punched through it) ----
+  {
+    const l=projX(-R,zFarW), r=projX(R,zFarW), t=projY(R,zFarW), b=projY(-R,zFarW);
+    ctx.fillStyle = rgb(shade(0.5, fogAt(zFarW)));
+    ctx.fillRect(l,t,r-l,b-t);
+  }
+
+  // ---- side walls / floor / ceiling in 4 depth bands ----
+  const NB=4;
+  for (let i=NB-1; i>=0; i--){
+    const z0 = zNear + (zFarW-zNear)*i/NB, z1 = zNear + (zFarW-zNear)*(i+1)/NB;
+    if (z1 < 0.15) continue;
+    const z0c = Math.max(z0, 0.14);
+    const fog = fogAt((z0c+z1)/2);
+    const l0=projX(-R,z0c), r0=projX(R,z0c), t0=projY(R,z0c), b0=projY(-R,z0c);
+    const l1=projX(-R,z1),  r1=projX(R,z1),  t1=projY(R,z1),  b1=projY(-R,z1);
+    ctx.fillStyle = rgb(shade(0.30, fog));   // ceiling
+    ctx.beginPath(); ctx.moveTo(l0,t0); ctx.lineTo(r0,t0); ctx.lineTo(r1,t1); ctx.lineTo(l1,t1); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = rgb(shade(0.62, fog));   // floor
+    ctx.beginPath(); ctx.moveTo(l0,b0); ctx.lineTo(r0,b0); ctx.lineTo(r1,b1); ctx.lineTo(l1,b1); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = rgb(shade(0.44, fog));   // walls
+    ctx.beginPath(); ctx.moveTo(l0,t0); ctx.lineTo(l0,b0); ctx.lineTo(l1,b1); ctx.lineTo(l1,t1); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(r0,t0); ctx.lineTo(r0,b0); ctx.lineTo(r1,b1); ctx.lineTo(r1,t1); ctx.closePath(); ctx.fill();
+  }
+
+  // ---- the five exit mouths: TRUE-SIZE doorways (the tunnel cross-section,
+  // 2·TUN_HW wide, floor −CAM_Y to ceiling +TUN_CEIL), each glowing in its
+  // destination tunnel's signature color. Corner math is the same
+  // faceBasis construction the hub tubes use, so the two renders agree at
+  // the crossfade to the pixel.
+  const zc = gz + R;               // chamber center depth
+  const exv = S.gate && S.gate.exits ? S.gate.exits : [0,1,2,3,0];
+  const glow = (0.5 + 0.5*anticip) * (0.82 + 0.18*Math.sin(S.time*3.2));
+  const vOff = cv => cv>0 ? cv*CAM_Y : cv*TUN_CEIL;   // asymmetric: floor 1.0 down, ceiling 1.15 up
+  // projected corners of the doorway on face n (chamber-local), or null
+  const mouthCorners = n => {
+    const [u,v] = faceBasis(n);
+    const out=[];
+    for (const [cu,cv] of [[-1,-1],[1,-1],[1,1],[-1,1]]){
+      const w = vOff(cv);
+      const px = n[0]*R + u[0]*cu*TUN_HW + v[0]*w;
+      const py = n[1]*R + u[1]*cu*TUN_HW + v[1]*w;
+      const pz = n[2]*R + u[2]*cu*TUN_HW + v[2]*w + zc;
+      if (pz < 0.14) return null;
+      out.push([projX(px,pz), projY(py,pz)]);
+    }
+    return out;
+  };
+  // a point at depth dd INTO the tube on face n, at cross-section (cu,cv)
+  const facePt = (n, dd, cu, cv) => {
+    const [u,v] = faceBasis(n);
+    const px = n[0]*(R+dd) + u[0]*cu + v[0]*cv;
+    const py = n[1]*(R+dd) + u[1]*cu + v[1]*cv;
+    const pz = n[2]*(R+dd) + u[2]*cu + v[2]*cv + zc;
+    if (pz < 0.14) return null;
+    return [projX(px,pz), projY(py,pz)];
+  };
+  const tracePoly = p => {
+    ctx.beginPath(); ctx.moveTo(p[0][0],p[0][1]);
+    for(let k=1;k<4;k++) ctx.lineTo(p[k][0],p[k][1]);
+    ctx.closePath();
+  };
+  const mouthHole = (p, Vx) => { ctx.fillStyle = rgb(Vx.dark); tracePoly(p); ctx.fill(); };
+  const mouthGlow = (p, col, inner) => {
+    ctx.globalCompositeOperation="lighter";                             // colored breath
+    const mcx=(p[0][0]+p[2][0])/2, mcy=(p[0][1]+p[2][1])/2;
+    const diag=Math.hypot(p[0][0]-p[2][0], p[0][1]-p[2][1]);
+    const rad=Math.max(diag*0.72, 2);
+    const g=ctx.createRadialGradient(mcx,mcy,0.5, mcx,mcy,rad);
+    g.addColorStop(0, rgb(lerpC(col,[255,255,255],0.3), 0.55*glow*inner));
+    g.addColorStop(0.55, rgb(col, 0.22*glow*inner));
+    g.addColorStop(1, rgb(col,0));
+    ctx.fillStyle=g;
+    ctx.beginPath(); ctx.arc(mcx,mcy,rad,0,6.283); ctx.fill();          // halo spills onto the wall
+    ctx.globalCompositeOperation="source-over";
+    ctx.strokeStyle = rgb(col, clamp(0.7*glow*inner,0,1));              // crisp rim
+    ctx.lineWidth = clamp(diag*0.012, 0.6, 1.8);
+    tracePoly(p); ctx.stroke();
+  };
+
+  // STRAIGHT — the corridor literally continues beyond the room, rendered
+  // with its destination variant's own walls, grid, and light strip
+  {
+    const Vf = VARIANTS[exv[0]];
+    const p = mouthCorners([0,0,1]);
+    if (p){
+      mouthHole(p, Vf);
+      const DEPTH = 13;
+      const bands = [0.03, 0.9, 2.0, 3.6, 6.0, 9.5, DEPTH];
+      for (let i=bands.length-2; i>=0; i--){
+        const z0=zFarW+bands[i], z1=zFarW+bands[i+1];
+        const fog = clamp((bands[i]+bands[i+1])/(2*DEPTH), 0, 1)*0.92;
+        const sh = b => rgb(lerpC([Vf.wall[0]*b,Vf.wall[1]*b,Vf.wall[2]*b], Vf.dark, fog));
+        const l0=projX(-TUN_HW,z0), r0=projX(TUN_HW,z0), t0=projY(TUN_CEIL,z0), b0=projY(-CAM_Y,z0);
+        const l1=projX(-TUN_HW,z1), r1=projX(TUN_HW,z1), t1=projY(TUN_CEIL,z1), b1=projY(-CAM_Y,z1);
+        ctx.fillStyle = sh(Vf.bright.ceil);
+        ctx.beginPath(); ctx.moveTo(l0,t0); ctx.lineTo(r0,t0); ctx.lineTo(r1,t1); ctx.lineTo(l1,t1); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = sh(Vf.bright.floor);
+        ctx.beginPath(); ctx.moveTo(l0,b0); ctx.lineTo(r0,b0); ctx.lineTo(r1,b1); ctx.lineTo(l1,b1); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = sh(Vf.bright.wall);
+        ctx.beginPath(); ctx.moveTo(l0,t0); ctx.lineTo(l0,b0); ctx.lineTo(l1,b1); ctx.lineTo(l1,t1); ctx.closePath(); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(r0,t0); ctx.lineTo(r0,b0); ctx.lineTo(r1,b1); ctx.lineTo(r1,t1); ctx.closePath(); ctx.fill();
+      }
+      // its lane grid + rungs + ceiling strip — the real tunnel, seen ahead
+      const pulse = 0.5 + 0.5*Math.sin(S.time*3);
+      for (const x of [-1.5,-0.5,0.5,1.5].map(v=>v*LANE_W).concat([-TUN_HW,TUN_HW])){
+        const isEdge = Math.abs(Math.abs(x)-TUN_HW)<1e-6;
+        ctx.strokeStyle = rgb(Vf.grid, (isEdge?0.9:0.65)*(0.4+0.6*anticip));
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(projX(x,zFarW+0.05), projY(-CAM_Y,zFarW+0.05));
+        ctx.lineTo(projX(x,zFarW+DEPTH), projY(-CAM_Y,zFarW+DEPTH));
+        ctx.stroke();
+      }
+      for (let k=0;k<10;k++){
+        const zd = zFarW + 0.6 + k*1.15;
+        const a = clamp((1-k/10)*0.8, 0.05, 0.8) * (0.7+0.3*pulse) * (0.4+0.6*anticip);
+        ctx.strokeStyle = rgb(Vf.grid, a);
+        ctx.lineWidth = 1;
+        const y = projY(-CAM_Y, zd);
+        ctx.beginPath(); ctx.moveTo(projX(-TUN_HW,zd), y); ctx.lineTo(projX(TUN_HW,zd), y); ctx.stroke();
+      }
+      ctx.globalCompositeOperation="lighter";
+      ctx.strokeStyle = rgb(Vf.strip, 0.35); ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(projX(0,zFarW+0.05), projY(TUN_CEIL,zFarW+0.05));
+      ctx.lineTo(projX(0,zFarW+DEPTH), projY(TUN_CEIL,zFarW+DEPTH));
+      ctx.stroke();
+      ctx.globalCompositeOperation="source-over";
+      mouthGlow(p, Vf.sig, 1);
+    }
+  }
+  // side / vertical doorways: dark opening + destination-variant glow
+  const ext = S.gate && S.gate.types ? S.gate.types : ["flat","flat","flat","flat","flat"];
+  for (const [n, ei] of [[[-1,0,0],3],[[1,0,0],4],[[0,1,0],1],[[0,-1,0],2]]){
+    const p = mouthCorners(n);
+    if (!p) continue;
+    const Vx = VARIANTS[exv[ei]];
+    mouthHole(p, Vx);
+    // vertical shaft exits get a few balcony-lip hints inside the mouth so the
+    // approach reads as a tube too (the hub shows the full trompe-l'œil)
+    if (ext[ei]==="climb" || ext[ei]==="fall"){
+      // hexagonal balcony-rail hints jutting from the wall (angular), so the
+      // approach reads as a round balcony-shaft (the hub shows the full render)
+      const Rp = TUN_HW*0.9, rin = Rp*0.42, baw = 0.55;
+      const hints = [ {d:0.9,ang:2.3},{d:2.2,ang:0.3},{d:3.6,ang:4.0},{d:5.2,ang:1.4} ];
+      for (const B of hints){
+        const inner = [[rin,B.ang+baw*0.5],[rin*0.8,B.ang],[rin,B.ang-baw*0.5]]
+          .map(([rad,ang])=> facePt(n, B.d, Math.cos(ang)*rad, Math.sin(ang)*rad));
+        if (inner.some(q=>!q)) continue;
+        ctx.strokeStyle = rgb(Vx.grid, 0.6*(0.4+0.6*anticip));
+        ctx.lineWidth = 1.3;
+        ctx.beginPath(); ctx.moveTo(inner[0][0],inner[0][1]);
+        ctx.lineTo(inner[1][0],inner[1][1]); ctx.lineTo(inner[2][0],inner[2][1]); ctx.stroke();
+      }
+    }
+    mouthGlow(p, Vx.sig, 0.85);
+  }
+
+  // ---- cool edge accents, matching the hub's wireframe language ----
+  ctx.strokeStyle = `rgba(130,200,235,${0.10+0.20*anticip})`;
+  ctx.lineWidth = 1;
+  for (const [x,y] of [[-R,R],[R,R],[-R,-R],[R,-R]]){
+    const za=Math.max(zNear,0.15);
+    if (zFarW<=za) continue;
+    ctx.beginPath();
+    ctx.moveTo(projX(x,za), projY(y,za));
+    ctx.lineTo(projX(x,zFarW), projY(y,zFarW));
+    ctx.stroke();
+  }
+  {
+    const l=projX(-R,zFarW), r=projX(R,zFarW), t=projY(R,zFarW), b=projY(-R,zFarW);
+    ctx.strokeRect(l,t,r-l,b-t);
+  }
+}
+
+// ============================================================================
+//  SHAFT — the corridor re-skinned as a vertical CLIMB / FALL tube. Same four
+//  converging surfaces as drawTunnel, projected through the shaft camera
+//  (vanishing point shifted up/down, cross-section pan), dressed with balconies
+//  instead of a lane grid. Opens into the chamber at a gate exactly like the
+//  corridor, so the shaft → intersection approach reuses all the gate machinery.
+// ============================================================================
+function drawShaft(){
+  const V = VARIANTS[S.variant];
+  const gz = S.gate ? S.gate.z : Infinity;
+  const hasChamber = S.gate && gz < Z_FAR;
+  // safety base so the screen corners are never void (the pan clamp is the
+  // primary fix; this just guarantees you never see "outside" the tube)
+  if (!hasChamber){ ctx.fillStyle = rgb(tunShade(V, V.bright.wall*0.85, 0.35)); ctx.fillRect(0,0,VW,VH); }
+  if (hasChamber) drawChamber(gz);                // chamber paints under the mouth
+  const zEnd = Math.min(gz, Z_FAR);
+  if (zEnd <= Z_NEAR + 0.01) return;
+  const farZ = Math.min(zEnd, Z_FAR);
+  // circle (radius rad) of the tube at depth z, centered on the panned axis
+  const ringAt = z => ({ cx:sprojX(0,z), cy:sprojY(0,z), rad:Math.max(TUN_R*scaleAt(z),0.5) });
+
+  // ---- tube wall as a radial funnel: filled discs near → far, each farther
+  // (smaller, darker) disc overpainting the center → a round tube to the VP ---
+  const NB = 18;
+  for (let i=0;i<NB;i++){
+    const z = Z_NEAR * Math.pow(farZ/Z_NEAR, i/(NB-1));
+    if (z > zEnd+0.01) break;
+    const r = ringAt(z), fog = fogF(z);
+    const seg = 0.92 + 0.08*Math.sin(i*0.9);            // faint segment banding
+    ctx.fillStyle = rgb(tunShade(V, V.bright.wall*seg, fog));
+    ctx.beginPath(); ctx.arc(r.cx, r.cy, r.rad, 0, 6.283); ctx.fill();
+  }
+  { const r = ringAt(farZ); ctx.fillStyle = rgb(V.dark);   // deep far cap
+    ctx.beginPath(); ctx.arc(r.cx, r.cy, Math.max(r.rad*0.55,0.5), 0, 6.283); ctx.fill(); }
+
+  // ---- circumferential ring seams streaming past (speed cue) ----
+  for (const z of S.rungs){
+    if (z >= zEnd || z > 44) continue;
+    const r = ringAt(z);
+    ctx.strokeStyle = rgb(lerpC(V.wall,[255,255,255],0.14), clamp((1-fogF(z))*0.3,0.03,0.3));
+    ctx.lineWidth = clamp(scaleAt(z)*0.006, 0.5, 1.4);
+    ctx.beginPath(); ctx.arc(r.cx, r.cy, r.rad, 0, 6.283); ctx.stroke();
+  }
+
+  // ---- conduits: the climbable pipes running the length of the wall ----
+  const pang = Math.atan2(S.shaftB, S.shaftA);
+  for (const P of SHAFT_PIPES){
+    const [a,b] = polar(P.ang, P.r*TUN_R);
+    const zN = Z_NEAR+0.05;
+    const pN = { x:sprojX(a,zN), y:sprojY(b,zN) }, pF = { x:sprojX(a,farZ), y:sprojY(b,farZ) };
+    const base = P.warm ? PIPE_WARM : PIPE_COOL;
+    const climbed = S.climbing && Math.abs(wrapAngle(pang-P.ang)) < 0.3;
+    ctx.strokeStyle = rgb(lerpC(base,[0,0,0],0.5), 0.85);          // dark casing
+    ctx.lineWidth = clamp(scaleAt(zN)*P.w, 1, 11);
+    ctx.beginPath(); ctx.moveTo(pN.x,pN.y); ctx.lineTo(pF.x,pF.y); ctx.stroke();
+    ctx.strokeStyle = rgb(climbed ? lerpC(base,[255,255,255],0.55) : base, 0.92);  // lit face
+    ctx.lineWidth = clamp(scaleAt(zN)*P.w*0.45, 0.6, 6);
+    ctx.beginPath(); ctx.moveTo(pN.x,pN.y); ctx.lineTo(pF.x,pF.y); ctx.stroke();
+    if (climbed){                                                  // climb highlight
+      ctx.globalCompositeOperation="lighter";
+      ctx.strokeStyle = rgb(lerpC(base,[255,255,255],0.7), 0.5);
+      ctx.lineWidth = clamp(scaleAt(zN)*P.w*0.25, 0.5, 3);
+      ctx.beginPath(); ctx.moveTo(pN.x,pN.y); ctx.lineTo(pF.x,pF.y); ctx.stroke();
+      ctx.globalCompositeOperation="source-over";
+    }
+    // clamp brackets along the pipe at ring depths (the conduit's fixings)
+    for (const z of S.rungs){
+      if (z>=farZ || z<zN) continue;
+      const [ba,bb]=polar(P.ang,(P.r+0.05)*TUN_R), [ba2,bb2]=polar(P.ang,(P.r-0.09)*TUN_R);
+      ctx.strokeStyle = rgb(lerpC(base,[0,0,0],0.3), clamp((1-fogF(z))*0.55,0.04,0.55));
+      ctx.lineWidth = clamp(scaleAt(z)*0.02, 0.5, 2.5);
+      ctx.beginPath(); ctx.moveTo(sprojX(ba,z),sprojY(bb,z)); ctx.lineTo(sprojX(ba2,z),sprojY(bb2,z)); ctx.stroke();
+    }
+  }
+
+  // ---- wall panels (circuit / sensor arrays) between the pipes ----
+  for (const z of S.rungs){
+    if (z>=farZ || z<Z_NEAR || z>26) continue;
+    const idx = Math.round(z*1.7);
+    for (const pa2 of [0.05 + (idx%3)*2.1, 1.75 + (idx%2)*2.0]){
+      const aw2 = 0.28, r0=0.99*TUN_R, dz=0.55;
+      const c0=polar(pa2-aw2,r0), c1=polar(pa2+aw2,r0);
+      const q0={x:sprojX(c0[0],z),y:sprojY(c0[1],z)}, q1={x:sprojX(c1[0],z),y:sprojY(c1[1],z)};
+      const q2={x:sprojX(c1[0],z+dz),y:sprojY(c1[1],z+dz)}, q3={x:sprojX(c0[0],z+dz),y:sprojY(c0[1],z+dz)};
+      const fog=fogF(z);
+      ctx.fillStyle = rgb(lerpC(lerpC(V.wall,[0,0,0],0.25), V.dark, fog), clamp(1-fog,0.1,1));
+      ctx.beginPath(); ctx.moveTo(q0.x,q0.y); ctx.lineTo(q1.x,q1.y); ctx.lineTo(q2.x,q2.y); ctx.lineTo(q3.x,q3.y); ctx.closePath(); ctx.fill();
+      ctx.globalCompositeOperation="lighter";                     // panel readout LEDs
+      ctx.fillStyle = rgb(V.grid, clamp((1-fog)*0.5,0,0.5)*(0.6+0.4*Math.sin(S.time*4+idx)));
+      ctx.fillRect((q0.x+q2.x)/2-1,(q0.y+q2.y)/2-1,2,2);
+      ctx.globalCompositeOperation="source-over";
+    }
+  }
+
+  // ---- the light at the end of the shaft (glow at the vanishing point) ----
+  if (zEnd >= Z_FAR*0.4){
+    const r = ringAt(farZ), rad=Math.max(r.rad*1.4, 8);
+    ctx.globalCompositeOperation="lighter";
+    const g=ctx.createRadialGradient(r.cx,r.cy,1, r.cx,r.cy,rad);
+    g.addColorStop(0, rgb(V.sig, 0.2)); g.addColorStop(1, rgb(V.sig, 0));
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(r.cx,r.cy,rad,0,6.283); ctx.fill();
+    ctx.globalCompositeOperation="source-over";
+  }
+}
+
+// one balcony — a big hexagonal platform jutting inward from the tube wall
+// (the concept's "interlocking triangular mass"). A slab with an extruded
+// edge, a panelled deck, a bright inner rail (the grab edge), tiny figures for
+// scale, and a signature-color flare when latched.
+function drawBalcony(o){
+  const d = o.d;
+  if (d < Z_NEAR+0.05) return;
+  const V = VARIANTS[S.variant];
+  const fog = fogF(d), s = scaleAt(d);
+  const R=TUN_R, rin=o.rin, aw=o.aw;
+  // hex floor: two wall-attach corners + a 3-point inner edge with a nose
+  const ring = [
+    [R, o.ang-aw], [R, o.ang+aw],
+    [rin, o.ang+aw*0.5], [rin*0.8, o.ang], [rin, o.ang-aw*0.5]
+  ];
+  const pj = (rad,ang,dd)=>{ const [a,b]=polar(ang,rad); return { x:sprojX(a,dd), y:sprojY(b,dd) }; };
+  const thick = 0.55;
+  const top = ring.map(([rad,ang])=> pj(rad,ang,d));
+  const bot = ring.map(([rad,ang])=> pj(rad,ang,d+thick));
+  const traceP = pts=>{ ctx.beginPath(); ctx.moveTo(pts[0].x,pts[0].y); for(let k=1;k<pts.length;k++) ctx.lineTo(pts[k].x,pts[k].y); ctx.closePath(); };
+  // extruded slab sides (thickness) — darker
+  ctx.fillStyle = rgb(lerpC([V.wall[0]*0.5,V.wall[1]*0.5,V.wall[2]*0.5], V.dark, fog));
+  for (let k=0;k<top.length;k++){ const k2=(k+1)%top.length;
+    ctx.beginPath(); ctx.moveTo(top[k].x,top[k].y); ctx.lineTo(top[k2].x,top[k2].y);
+    ctx.lineTo(bot[k2].x,bot[k2].y); ctx.lineTo(bot[k].x,bot[k].y); ctx.closePath(); ctx.fill();
+  }
+  // top deck
+  const face = lerpC([V.wall[0]*1.02,V.wall[1]*1.02,V.wall[2]*1.02], V.dark, fog*0.8);
+  ctx.fillStyle = rgb(o.grabbed ? lerpC(face, V.sig, 0.35) : face);
+  traceP(top); ctx.fill();
+  ctx.strokeStyle = rgb(lerpC(V.wall,[0,0,0],0.45), clamp((1-fog)*0.55,0.05,0.55));
+  ctx.lineWidth = 1; traceP(top); ctx.stroke();
+  // deck seam lines (panelling)
+  if (s>7 && fog<0.75){
+    ctx.strokeStyle = rgb(lerpC(V.wall,[0,0,0],0.35), clamp((1-fog)*0.35,0.03,0.35));
+    ctx.beginPath();
+    ctx.moveTo(top[0].x,top[0].y); ctx.lineTo(top[3].x,top[3].y);
+    ctx.moveTo(top[1].x,top[1].y); ctx.lineTo(top[3].x,top[3].y);
+    ctx.stroke();
+  }
+  // bright inner rail (grab edge: the inner arc, pts 2-3-4)
+  const gcol = o.grabbed ? V.sig : V.grid;
+  ctx.globalCompositeOperation="lighter";
+  ctx.strokeStyle = rgb(gcol, clamp((1-fog)*0.95,0.12,0.95));
+  ctx.lineWidth = clamp(s*0.012, 1, 3);
+  ctx.beginPath(); ctx.moveTo(top[2].x,top[2].y); ctx.lineTo(top[3].x,top[3].y); ctx.lineTo(top[4].x,top[4].y); ctx.stroke();
+  if (o.grabbed){
+    const n=top[3], rad=Math.max(s*0.45,4);
+    const g=ctx.createRadialGradient(n.x,n.y,1,n.x,n.y,rad);
+    g.addColorStop(0,rgb(V.sig,0.5)); g.addColorStop(1,rgb(V.sig,0));
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(n.x,n.y,rad,0,6.283); ctx.fill();
+  }
+  ctx.globalCompositeOperation="source-over";
+  // tiny figures standing on the deck, for scale (as in the concept art)
+  if (s>7 && fog<0.68){
+    const nf = 1 + (((o.seed*7)|0)%3);
+    for (let f=0; f<nf; f++){
+      const fa = o.ang + (f-(nf-1)/2)*0.15;
+      const fr = rin + (R-rin)*(0.45+0.12*f);
+      const p = pj(fr, fa, d);
+      const hh = clamp(s*0.055, 1.5, 7);
+      ctx.fillStyle = rgb(lerpC([26,28,36], V.dark, fog));
+      ctx.fillRect(p.x-hh*0.2, p.y-hh, hh*0.4, hh);
+      ctx.fillStyle = rgb(lerpC([64,68,82], V.dark, fog));
+      ctx.fillRect(p.x-hh*0.2, p.y-hh, hh*0.4, hh*0.32);
+    }
+  }
+}
+
+function drawShaftDust(){
+  ctx.globalCompositeOperation="lighter";
+  const streak = 0.25 + S.gridBoost*1.4;
+  for (const du of S.dust){
+    const s = scaleAt(du.z);
+    const x1=sprojX(du.x,du.z), y1=sprojY(du.y,du.z);
+    const z2 = du.z + (0.15 + streak);
+    const x2=sprojX(du.x,z2), y2=sprojY(du.y,z2);
+    const a = clamp((1-fogF(du.z))*0.5, 0, 0.7) * (0.5 + S.gridBoost*0.5);
+    ctx.strokeStyle = rgb(lerpC([180,235,255],[255,255,255],S.gridBoost), a);
+    ctx.lineWidth = clamp(s*0.006, 0.4, 2);
+    ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
+  }
+  ctx.globalCompositeOperation="source-over";
+}
+
+// the balcony deck seen in the horizon (flat-tunnel-style) camera you swing to
+// after landing. A bounded platform floor receding to a far rail (the drop back
+// into the tube); the tube interior is the backdrop. Uses a local flat camera.
+function drawBalconyWalk(){
+  const V = VARIANTS[S.variant];
+  // backdrop: you're inside the tube — a soft round wall wrapping behind
+  const bg = ctx.createRadialGradient(CX, HORIZON, 20, CX, VH*0.5, VW*0.85);
+  bg.addColorStop(0, rgb(tunShade(V, V.bright.wall*0.95, 0.3)));
+  bg.addColorStop(1, rgb(tunShade(V, V.bright.wall*0.45, 0.72)));
+  ctx.fillStyle = bg; ctx.fillRect(0,0,VW,VH);
+
+  const cam = S.walkX*0.55;                       // camera lags the strafe
+  const px = (x,z)=> CX + (x - cam) * S.fov / z;
+  const py = (y,z)=> HORIZON - y * S.fov / z;
+  const ahead = clamp(DECK_LEN - S.walkZ, 0.5, DECK_LEN);
+  const nZ = Z_NEAR, fZ = Z_NEAR + ahead, HWd = DECK_HW;
+
+  // ---- deck floor, fog-banded near → far ----
+  const NB=7;
+  for (let i=NB-1;i>=0;i--){
+    const z0 = nZ + (fZ-nZ)*i/NB, z1 = nZ + (fZ-nZ)*(i+1)/NB;
+    const fog = clamp((z0-nZ)/DECK_LEN,0,1)*0.5;
+    const l0=px(-HWd,z0), r0=px(HWd,z0), b0=py(-CAM_Y,z0);
+    const l1=px(-HWd,z1), r1=px(HWd,z1), b1=py(-CAM_Y,z1);
+    ctx.fillStyle = rgb(tunShade(V, V.bright.floor*1.1, fog));
+    ctx.beginPath(); ctx.moveTo(l0,b0); ctx.lineTo(r0,b0); ctx.lineTo(r1,b1); ctx.lineTo(l1,b1); ctx.closePath(); ctx.fill();
+  }
+  // deck panel grid
+  for (const x of [-HWd,-HWd*0.5,0,HWd*0.5,HWd]){
+    ctx.strokeStyle = rgb(V.grid, 0.55);
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(px(x,nZ),py(-CAM_Y,nZ)); ctx.lineTo(px(x,fZ),py(-CAM_Y,fZ)); ctx.stroke();
+  }
+  for (let k=1;k<=8;k++){ const z=nZ + (fZ-nZ)*k/8;
+    ctx.strokeStyle=rgb(V.grid, clamp(0.55*(1-k/9),0.06,0.55));
+    ctx.beginPath(); ctx.moveTo(px(-HWd,z),py(-CAM_Y,z)); ctx.lineTo(px(HWd,z),py(-CAM_Y,z)); ctx.stroke();
+  }
+  // ---- side rails (posts + top rail) ----
+  for (const x of [-HWd,HWd]){
+    const topN=py(-CAM_Y+0.6,nZ), botN=py(-CAM_Y,nZ), topF=py(-CAM_Y+0.6,fZ), botF=py(-CAM_Y,fZ);
+    ctx.strokeStyle = rgb(lerpC(V.wall,[0,0,0],0.3), 0.85);
+    ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(px(x,nZ),topN); ctx.lineTo(px(x,fZ),topF); ctx.stroke();  // top rail
+    for (let k=0;k<=6;k++){ const z=nZ+(fZ-nZ)*k/6;
+      ctx.lineWidth=clamp(scaleAt(z)*0.015,0.5,2.5);
+      ctx.beginPath(); ctx.moveTo(px(x,z),py(-CAM_Y,z)); ctx.lineTo(px(x,z),py(-CAM_Y+0.6,z)); ctx.stroke();  // posts
+    }
+  }
+  // ---- far rail = the drop edge back into the tube (bright, in sig color) ----
+  ctx.globalCompositeOperation="lighter";
+  ctx.strokeStyle = rgb(V.sig, 0.75+0.2*Math.sin(S.time*4)); ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(px(-HWd,fZ),py(-CAM_Y,fZ)); ctx.lineTo(px(HWd,fZ),py(-CAM_Y,fZ)); ctx.stroke();
+  ctx.globalCompositeOperation="source-over";
+  // a hint of the shaft dropping away beyond the far edge
+  ctx.fillStyle = rgb(V.dark, 0.5);
+  const fy=py(-CAM_Y,fZ);
+  ctx.fillRect(px(-HWd,fZ), fy-8, px(HWd,fZ)-px(-HWd,fZ), 8);
+}
+
+function drawGrid(){
+  // grid ends where the tunnel opens into the chamber — the room has no lanes
+  const zEnd = S.gate ? Math.min(S.gate.z, Z_FAR) : Z_FAR;
+  if (zEnd <= Z_NEAR + 0.02) return;
+
+  const gcol = lerpC(VARIANTS[S.variant].grid, GRID_BOOST, S.gridBoost);
+  const edge = TUN_HW;
+  const pulse = 0.5 + 0.5*Math.sin(S.time*3);
+
+  // glow underlay (additive)
+  ctx.globalCompositeOperation="lighter";
+  ctx.lineWidth=3; ctx.strokeStyle = rgb(gcol, 0.10 + S.gridBoost*0.12);
+  gridLines(edge, zEnd);
+  ctx.globalCompositeOperation="source-over";
+
+  // lane boundary lines (converging to VP)
+  const bounds = [-1.5,-0.5,0.5,1.5].map(v=>v*LANE_W);
+  bounds.push(-edge, edge);
+  for (const x of bounds){
+    const isEdge = Math.abs(Math.abs(x)-edge)<1e-6;
+    ctx.strokeStyle = rgb(gcol, isEdge?0.95:0.7);
+    ctx.lineWidth = isEdge?1.4:1;
+    ctx.beginPath();
+    ctx.moveTo(projX(x,Z_NEAR), projY(-CAM_Y,Z_NEAR));
+    ctx.lineTo(projX(x,zEnd),  projY(-CAM_Y,zEnd));
+    ctx.stroke();
+  }
+  // scrolling lateral rungs
+  for (const z of S.rungs){
+    if (z >= zEnd) continue;
+    const a = clamp((1-fogF(z))*0.9, 0.06, 0.9) * (0.7+0.3*pulse);
+    ctx.strokeStyle = rgb(gcol, a);
+    ctx.lineWidth = clamp(scaleAt(z)*0.012, 0.5, 2);
+    const y = projY(-CAM_Y, z);
+    ctx.beginPath();
+    ctx.moveTo(projX(-edge,z), y);
+    ctx.lineTo(projX(edge,z),  y);
+    ctx.stroke();
+  }
+}
+function gridLines(edge, zEnd){
+  const bounds=[-edge,-1.5*LANE_W,-0.5*LANE_W,0.5*LANE_W,1.5*LANE_W,edge];
+  for(const x of bounds){
+    ctx.beginPath();
+    ctx.moveTo(projX(x,Z_NEAR), projY(-CAM_Y,Z_NEAR));
+    ctx.lineTo(projX(x,zEnd),  projY(-CAM_Y,zEnd));
+    ctx.stroke();
+  }
+}
+
+function drawDust(){
+  ctx.globalCompositeOperation="lighter";
+  const streak = 0.25 + S.gridBoost*1.4;    // longer on boost
+  for (const d of S.dust){
+    const s = scaleAt(d.z);
+    const x1=projX(d.x,d.z), y1=projY(d.y,d.z);
+    const z2 = d.z + (0.15 + streak);
+    const x2=projX(d.x,z2), y2=projY(d.y,z2);
+    const a = clamp((1-fogF(d.z))*0.5, 0, 0.7) * (0.5 + S.gridBoost*0.5);
+    ctx.strokeStyle = rgb(lerpC([180,235,255],[255,255,255],S.gridBoost), a);
+    ctx.lineWidth = clamp(s*0.006, 0.4, 2);
+    ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
+  }
+  ctx.globalCompositeOperation="source-over";
+}
+
+// ---- wall lamps: lengthwise light fixtures streaming past on the walls ------
+function drawPillar(o){
+  const z2 = o.z + o.len;
+  if (z2 < Z_NEAR + 0.02) return;
+  const za = Math.max(o.z, Z_NEAR + 0.02);
+  const fog = fogF(za);
+  const x = o.x * 0.985;                       // a hair inside the wall plane
+  const x1=projX(x,za), y1=projY(o.y,za), x2=projX(x,z2), y2=projY(o.y,z2);
+  if ((x1<-30&&x2<-30)||(x1>VW+30&&x2>VW+30)) return;
+  const s = scaleAt(za);
+  const flick = 0.75 + 0.25*Math.sin(S.time*2.4 + o.phase);
+  const col = lerpC(o.col, FOG, fog*0.85);
+
+  // dark housing strip
+  ctx.strokeStyle = rgb(lerpC(VARIANTS[S.variant].wall,[0,0,0],0.35), clamp(1-fog,0.15,1));
+  ctx.lineWidth = clamp(s*0.05, 1, 6);
+  ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
+
+  // glowing core + wall wash
+  ctx.globalCompositeOperation="lighter";
+  ctx.strokeStyle = rgb(col, clamp((1-fog)*0.85,0,0.9)*flick);
+  ctx.lineWidth = clamp(s*0.022, 0.6, 3);
+  ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
+  if (fog < 0.6){
+    const mx=(x1+x2)/2, my=(y1+y2)/2, rad=Math.max(s*0.32, 4);
+    const g=ctx.createRadialGradient(mx,my,1, mx,my,rad);
+    g.addColorStop(0, rgb(col, 0.22*(1-fog)*flick));
+    g.addColorStop(1, rgb(col, 0));
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(mx,my,rad,0,6.283); ctx.fill();
+  }
+  ctx.globalCompositeOperation="source-over";
+}
+
+
+// ---- particles --------------------------------------------------------------
+function drawParticles(){
+  ctx.globalCompositeOperation="lighter";
+  for (const p of S.parts){
+    const a = clamp(p.life*2, 0, 1);
+    ctx.fillStyle = rgb(p.col, a);
+    if (p.kind===1){
+      ctx.fillRect(p.x-p.size, p.y-0.5, p.size*2, 1);
+      ctx.fillRect(p.x-0.5, p.y-p.size, 1, p.size*2);
+    } else {
+      ctx.fillRect(p.x-p.size/2, p.y-p.size/2, p.size, p.size);
+    }
+  }
+  ctx.globalCompositeOperation="source-over";
+}
+
+// ============================================================================
+//  HUB SCENE — suspended inside the intersection cube, free-look aiming
+// ============================================================================
+function renderHub(){
+  updateHubProj();
+  const g = ctx.createRadialGradient(CX,HCY,10, CX,HCY,VW*0.75);
+  g.addColorStop(0,"#14121e"); g.addColorStop(1,"#050409");
+  ctx.fillStyle=g; ctx.fillRect(0,0,VW,VH);
+
+  drawHubCube();
+  drawHubPortals();
+  drawCharacter("hub");
+  drawParticles();
+  if (S.phase==="hub" && S.ix.entryK>0.5) drawHubReticle();
+}
+
+const CUBE_FACES = [[0,0,1],[0,0,-1],[0,1,0],[0,-1,0],[1,0,0],[-1,0,0]];
+function faceBasis(n){
+  const u = perp(n);
+  const v = [ n[1]*u[2]-n[2]*u[1], n[2]*u[0]-n[0]*u[2], n[0]*u[1]-n[1]*u[0] ];
+  return [u,v];
+}
+// the chamber's grey — matches drawChamber so the entry crossfade lands on
+// the same material; keep the two in sync if you retint either
+const CHAM_GREY = [96, 102, 116];
+const chamShade = (bright, fog)=> lerpC([CHAM_GREY[0]*bright, CHAM_GREY[1]*bright, CHAM_GREY[2]*bright], TUN_DARK, fog);
+const chamFog = dist => clamp((dist-1.4)/7, 0, 1)*0.75;
+
+function drawHubCube(){
+  const R = GATE_CHAMBER_R;
+  const cam = hubCamPos();
+  // solid shaded walls — a real grey room, same material as the corridor.
+  // Each face is a 4×4 grid of sub-quads: fog shades per-quad by distance
+  // (real depth cue), and quads that dip behind the camera drop individually
+  // instead of taking the whole wall with them.
+  const SUB = 4;
+  for (const n of CUBE_FACES){
+    // cull a face once the camera is at/beyond its plane (looking at its back)
+    if (n[0]*cam[0] + n[1]*cam[1] + n[2]*cam[2] > R - 0.02) continue;
+    const [u,v] = faceBasis(n);
+    const bright = n[1]>0.5 ? 0.30 : n[1]<-0.5 ? 0.62 : 0.44;   // ceiling dark, floor light
+    for (let gi=0; gi<SUB; gi++) for (let gj=0; gj<SUB; gj++){
+      const a0=-1+2*gi/SUB, a1=-1+2*(gi+1)/SUB, b0=-1+2*gj/SUB, b1=-1+2*(gj+1)/SUB;
+      const P = (a,b)=> projHub([ n[0]*R+u[0]*a*R+v[0]*b*R, n[1]*R+u[1]*a*R+v[1]*b*R, n[2]*R+u[2]*a*R+v[2]*b*R ]);
+      const c0=P(a0,b0), c1=P(a1,b0), c2=P(a1,b1), c3=P(a0,b1);
+      if (!c0||!c1||!c2||!c3) continue;
+      const am=(a0+a1)/2, bm=(b0+b1)/2;
+      const cc = toCam([ n[0]*R+u[0]*am*R+v[0]*bm*R, n[1]*R+u[1]*am*R+v[1]*bm*R, n[2]*R+u[2]*am*R+v[2]*bm*R ]);
+      const fog = chamFog(Math.hypot(cc[0],cc[1],cc[2]));
+      const panel = ((gi+gj)%2 ? 0.97 : 1.03);                   // faint panel checker
+      ctx.fillStyle = rgb(chamShade(bright*panel, fog));
+      ctx.beginPath(); ctx.moveTo(c0.x,c0.y); ctx.lineTo(c1.x,c1.y);
+      ctx.lineTo(c2.x,c2.y); ctx.lineTo(c3.x,c3.y); ctx.closePath(); ctx.fill();
+    }
+  }
+  // wireframe edge accents
+  const pts = CUBE_CORNERS.map(c => projHub([c[0]*R, c[1]*R, c[2]*R]));
+  ctx.globalCompositeOperation="lighter";
+  ctx.strokeStyle = "rgba(130,200,235,0.30)";
+  ctx.lineWidth = 1;
+  for (const [i,j] of CUBE_EDGE_IDX){
+    const a=pts[i], b=pts[j];
+    if (!a || !b) continue;
+    ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.stroke();
+  }
+  ctx.globalCompositeOperation="source-over";
+}
+
+// Each exit tube is a TRUE trompe-l'œil render of the tunnel behind it: the
+// exact world cross-section (±TUN_HW wide, floor CAM_Y below the axis,
+// ceiling TUN_CEIL above — same asymmetry as the corridor), painted with the
+// destination variant's own walls, fog, lane grid, ceiling strip, and wall
+// lamps. The player is literally looking AT the tunnel they'd be running.
+// v = -world-up for the three horizontal exits (see faceBasis), so a
+// positive v offset is "down": floor at +CAM_Y, ceiling at −TUN_CEIL.
+const TUBE_BANDS = [0.03, 0.8, 1.7, 2.9, 4.5, 6.8, 10, 14.5, 20, 27];
+const TUBE_END = 27;
+// deterministic wall lamps per tube — the off-axis parallax props (they
+// mirror drawPillar's fixtures, so the preview furnishing is honest too)
+const TUBE_LAMPS = [
+  { d:2.3,  side:-1, y: 0.35, len:0.9 },
+  { d:5.6,  side: 1, y:-0.15, len:0.8 },
+  { d:9.8,  side:-1, y: 0.60, len:1.0 },
+  { d:15.5, side: 1, y: 0.20, len:0.9 },
+];
+// deterministic preview balconies for CLIMB/FALL exit tubes — the trompe-l'œil
+// tell that this exit is a vertical shaft, not a flat corridor. Big hexagonal
+// platforms at angle `ang` around the tube, matching drawBalcony (some paired
+// at one depth so they interlock, as in the concept art).
+const TUBE_BALCONIES = [
+  { d:1.6, ang:2.3 }, { d:3.3, ang:0.4 }, { d:3.3, ang:4.1 },
+  { d:5.6, ang:1.5 }, { d:8.2, ang:3.4 }, { d:8.2, ang:5.7 },
+  { d:12, ang:0.9 }, { d:17, ang:3.9 },
+];
+
+// draws one tube: variant walls/strip/lamps + floor grid (flat) OR balconies
+// (climb/fall) + aim UI (frame/label/glow).
+//   aim     – EXITS entry for the wayfinding frame+label, or null (entry tube)
+//   rungOff – d = rungZ + rungOff maps S.rungs into tube depths (world-locked
+//             floor grid, see drawHubPortals); null = static rungs
+//   te      – commit progress for this tube (chosen only): streaks + lamp fade
+//   type    – "flat" | "climb" | "fall": which cross-section content to draw
+// a CLIMB/FALL exit rendered as the real ROUND balcony-tube it leads into:
+// circular mouth, cylindrical funnel wall, conduits, and hex balconies — the
+// honest trompe-l'œil (matches drawShaft), so you see the shaft before you go.
+function drawHubShaftTube(dir, aim, locked, dim, vIdx, type){
+  const V = VARIANTS[vIdx];
+  const R = GATE_CHAMBER_R, RT = TUN_R, END = 26, NSEG = 20;
+  const [u,v] = faceBasis(dir);
+  const pt = (d, uu, vv)=> projHub([
+    dir[0]*(R+d)+u[0]*uu+v[0]*vv, dir[1]*(R+d)+u[1]*uu+v[1]*vv, dir[2]*(R+d)+u[2]*uu+v[2]*vv ]);
+  const dimC = c => dim>=1 ? c : lerpC([4,4,6], c, dim);
+  const lit = locked ? 1.0 : 0.85;
+  const circle = (d, rad)=>{ const out=[]; for(let i=0;i<NSEG;i++){ const th=i/NSEG*6.283;
+    const p=pt(d, Math.cos(th)*rad, Math.sin(th)*rad); if(!p) return null; out.push(p);} return out; };
+  const traceP = pts=>{ ctx.beginPath(); ctx.moveTo(pts[0].x,pts[0].y); for(let k=1;k<pts.length;k++) ctx.lineTo(pts[k].x,pts[k].y); ctx.closePath(); };
+
+  const mouth = circle(0.05, RT);
+  const mOK = mouth && !mouth.some(p=>!p);
+  if (mOK){ ctx.fillStyle = rgb(dimC(V.dark)); traceP(mouth); ctx.fill(); }
+
+  // funnel wall: filled circles near → far, darker toward the far end
+  const BANDS = [0.05,0.9,1.9,3.2,5,7.5,11,16,21,END];
+  for (const d of BANDS){
+    const c = circle(d, RT); if (!c) continue;
+    ctx.fillStyle = rgb(dimC(tunShade(V, V.bright.wall*lit*(0.95+0.05*Math.sin(d)), fogF(d)*0.92)));
+    traceP(c); ctx.fill();
+  }
+  { const c=circle(END, RT*0.5); if(c){ ctx.fillStyle=rgb(dimC(V.dark)); traceP(c); ctx.fill(); } }
+
+  // conduits (the climbable pipes)
+  for (const P of SHAFT_PIPES){
+    const [a,b]=polar(P.ang, P.r*RT);
+    const p0=pt(0.1,a,b), p1=pt(END,a,b);
+    if(!p0||!p1) continue;
+    const base = P.warm?PIPE_WARM:PIPE_COOL;
+    ctx.strokeStyle = rgb(dimC(lerpC(base,[0,0,0],0.45)), 0.85*dim);
+    ctx.lineWidth = clamp(p0.s*P.w, 0.8, 7);
+    ctx.beginPath(); ctx.moveTo(p0.x,p0.y); ctx.lineTo(p1.x,p1.y); ctx.stroke();
+    ctx.strokeStyle = rgb(dimC(base), 0.9*dim);
+    ctx.lineWidth = clamp(p0.s*P.w*0.5, 0.5, 4);
+    ctx.beginPath(); ctx.moveTo(p0.x,p0.y); ctx.lineTo(p1.x,p1.y); ctx.stroke();
+  }
+
+  // hexagonal balconies jutting inward from the wall
+  const rin = RT*0.4, baw = 0.6;
+  for (const B of TUBE_BALCONIES){
+    if (B.d > END) continue;
+    const ringc = [[RT,B.ang-baw],[RT,B.ang+baw],[rin,B.ang+baw*0.5],[rin*0.8,B.ang],[rin,B.ang-baw*0.5]];
+    const Q = ringc.map(([rad,ang])=> pt(B.d, Math.cos(ang)*rad, Math.sin(ang)*rad));
+    if (Q.some(p=>!p)) continue;
+    const fog = fogF(B.d);
+    ctx.fillStyle = rgb(dimC(lerpC(V.wall, V.dark, fog*0.8)));
+    traceP(Q); ctx.fill();
+    ctx.strokeStyle = rgb(lerpC(V.wall,[0,0,0],0.45), clamp((1-fog)*0.5,0.05,0.5)*dim);
+    ctx.lineWidth = 1; traceP(Q); ctx.stroke();
+    ctx.strokeStyle = rgb(V.grid, clamp((1-fog)*0.9,0.1,0.92)*dim);
+    ctx.lineWidth = clamp(Q[3].s*0.012, 0.8, 2.4);
+    ctx.beginPath(); ctx.moveTo(Q[2].x,Q[2].y); ctx.lineTo(Q[3].x,Q[3].y); ctx.lineTo(Q[4].x,Q[4].y); ctx.stroke();
+  }
+
+  if (!mOK) return;
+  // mouth breath + circular frame + label
+  let mcx=0,mcy=0; for(const p of mouth){ mcx+=p.x; mcy+=p.y; } mcx/=mouth.length; mcy/=mouth.length;
+  let mr=0; for(const p of mouth) mr=Math.max(mr, Math.hypot(p.x-mcx,p.y-mcy));
+  ctx.globalCompositeOperation="lighter";
+  const g=ctx.createRadialGradient(mcx,mcy,1,mcx,mcy,Math.max(mr,2));
+  g.addColorStop(0, rgb(lerpC(V.sig,[255,255,255],0.3), (locked?0.2:0.07)*dim));
+  g.addColorStop(1, rgb(V.sig,0));
+  ctx.fillStyle=g; traceP(mouth); ctx.fill();
+  ctx.globalCompositeOperation="source-over";
+  ctx.strokeStyle = aim ? rgb(aim.col,(locked?0.9:0.4)*dim) : rgb([150,155,168],0.25*dim);
+  ctx.lineWidth = locked?1.6:1; traceP(mouth); ctx.stroke();
+  if (aim && dim>0.15){
+    const ty = mcy - mr;
+    ctx.textAlign="center"; ctx.font="7px monospace";
+    ctx.fillStyle = locked ? rgb(aim.col,dim) : `rgba(255,255,255,${0.6*dim})`;
+    ctx.fillText(aim.label, mcx, ty+9);
+    ctx.font="6px monospace"; ctx.fillStyle = rgb(V.sig,(locked?0.95:0.65)*dim);
+    ctx.fillText(V.name+(type==="climb"?" ▲ CLIMB":" ▼ FALL"), mcx, ty+17);
+  }
+}
+
+function drawHubTube(dir, aim, locked, dim, vIdx, rungOff, te, type){
+  // CLIMB/FALL exits render a real ROUND balcony-tube (not the box corridor)
+  if (type==="climb" || type==="fall"){ drawHubShaftTube(dir, aim, locked, dim, vIdx, type); return; }
+  const V = VARIANTS[vIdx];
+  const R = GATE_CHAMBER_R;
+  const [u,v] = faceBasis(dir);
+  const pt = (d, uu, vv)=> projHub([
+    dir[0]*(R+d) + u[0]*uu + v[0]*vv,
+    dir[1]*(R+d) + u[1]*uu + v[1]*vv,
+    dir[2]*(R+d) + u[2]*uu + v[2]*vv
+  ]);
+  // corners: [0]=(-,ceil) [1]=(+,ceil) [2]=(+,floor) [3]=(-,floor)
+  const CORN = [[-TUN_HW,-TUN_CEIL],[TUN_HW,-TUN_CEIL],[TUN_HW,CAM_Y],[-TUN_HW,CAM_Y]];
+  const rings = TUBE_BANDS.map(d => CORN.map(([uu,vv])=> pt(d,uu,vv)));
+  const poly = pts => {
+    ctx.beginPath(); ctx.moveTo(pts[0].x,pts[0].y);
+    for(let k=1;k<4;k++) ctx.lineTo(pts[k].x,pts[k].y);
+    ctx.closePath();
+  };
+  // "lights come on" when aimed at — surfaces, grid and strip all brighten
+  const lit = locked ? (S.phase==="commit" ? 1.12 : 0.88+0.24*clamp(S.ix.lockT*5,0,1)) : 0.88;
+  const dimC = c => dim>=1 ? c : lerpC([4,4,6], c, dim);
+  const shade = (b, fog)=> dimC(lerpC([V.wall[0]*b*lit, V.wall[1]*b*lit, V.wall[2]*b*lit], V.dark, fog));
+
+  // opaque punch-through at the mouth — the hole in the solid chamber wall,
+  // pre-filled with the destination's deep-fog dark (also the far cap)
+  const mouth = rings[0];
+  const mOK = !mouth.some(p=>!p);
+  if (mOK){ ctx.fillStyle = rgb(dimC(V.dark)); poly(mouth); ctx.fill(); }
+
+  // ---- the four surfaces, opaque fog-shaded bands (same as drawTunnel) ----
+  for (let r=0; r<rings.length-1; r++){
+    const near = rings[r], far = rings[r+1];
+    if (near.some(p=>!p) || far.some(p=>!p)) continue;
+    const fog = fogF((TUBE_BANDS[r]+TUBE_BANDS[r+1])/2)*0.92;
+    const surf = (a,b,br)=>{
+      ctx.fillStyle = rgb(shade(br, fog));
+      ctx.beginPath();
+      ctx.moveTo(near[a].x,near[a].y); ctx.lineTo(far[a].x,far[a].y);
+      ctx.lineTo(far[b].x,far[b].y);   ctx.lineTo(near[b].x,near[b].y);
+      ctx.closePath(); ctx.fill();
+    };
+    surf(0,1,V.bright.ceil);    // ceiling
+    surf(3,2,V.bright.floor);   // floor
+    surf(0,3,V.bright.wall);    // left wall
+    surf(1,2,V.bright.wall);    // right wall
+  }
+
+  // ---- corner guide edges (same dark converging lines as the corridor) ----
+  ctx.strokeStyle = rgb(dimC(lerpC(V.wall,[0,0,0],0.45)), 0.8*dim);
+  ctx.lineWidth = 1;
+  for (let k=0;k<4;k++){
+    ctx.beginPath(); let started=false;
+    for (let r=0;r<rings.length;r++){
+      const p = rings[r][k]; if (!p) continue;
+      if (!started){ ctx.moveTo(p.x,p.y); started=true; } else ctx.lineTo(p.x,p.y);
+    }
+    ctx.stroke();
+  }
+
+  // ---- cross-section content: flat corridor = lane grid; shaft = balconies -
+  const gA = clamp((locked?1:0.66)*lit*dim, 0, 1);
+  const pulse = 0.5 + 0.5*Math.sin(S.time*3);
+  const shaft = type==="climb" || type==="fall";
+  if (!shaft){
+    // the destination's lane grid on the tube floor
+    for (const x of [-1.5,-0.5,0.5,1.5].map(m=>m*LANE_W).concat([-TUN_HW,TUN_HW])){
+      const isEdge = Math.abs(Math.abs(x)-TUN_HW)<1e-6;
+      const p0 = pt(0.05, x, CAM_Y), p1 = pt(TUBE_END, x, CAM_Y);
+      if (!p0||!p1) continue;
+      ctx.strokeStyle = rgb(V.grid, (isEdge?0.95:0.7)*gA);
+      ctx.lineWidth = isEdge?1.2:1;
+      ctx.beginPath(); ctx.moveTo(p0.x,p0.y); ctx.lineTo(p1.x,p1.y); ctx.stroke();
+    }
+  } else {
+    // preview: big hexagonal balconies jutting inward from the wall — the shaft
+    // tell. Same hex construction as drawBalcony, in tube-local (uu,vv) placed
+    // radially (uu=cos, vv=sin) so the exit reads as a round balcony-shaft.
+    const Rp = TUN_HW*0.96, rin = Rp*0.4, baw = 0.6;
+    for (const B of TUBE_BALCONIES){
+      if (B.d > TUBE_END) continue;
+      const ringc = [
+        [Rp,B.ang-baw],[Rp,B.ang+baw],[rin,B.ang+baw*0.5],[rin*0.8,B.ang],[rin,B.ang-baw*0.5]
+      ];
+      const Q = ringc.map(([rad,ang])=> pt(B.d, Math.cos(ang)*rad, Math.sin(ang)*rad));
+      if (Q.some(p=>!p)) continue;
+      const fog = fogF(B.d);
+      ctx.fillStyle = rgb(dimC(lerpC([V.wall[0]*1.02,V.wall[1]*1.02,V.wall[2]*1.02], V.dark, fog*0.82)));
+      ctx.beginPath(); ctx.moveTo(Q[0].x,Q[0].y); for(let k=1;k<Q.length;k++) ctx.lineTo(Q[k].x,Q[k].y); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = rgb(lerpC(V.wall,[0,0,0],0.45), clamp((1-fog)*0.5,0.05,0.5)*dim);
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(Q[0].x,Q[0].y); for(let k=1;k<Q.length;k++) ctx.lineTo(Q[k].x,Q[k].y); ctx.closePath(); ctx.stroke();
+      ctx.strokeStyle = rgb(V.grid, clamp((1-fog)*0.9,0.1,0.92)*gA);   // inner rail
+      ctx.lineWidth = clamp(Q[3].s*0.012, 0.8, 2.4);
+      ctx.beginPath(); ctx.moveTo(Q[2].x,Q[2].y); ctx.lineTo(Q[3].x,Q[3].y); ctx.lineTo(Q[4].x,Q[4].y); ctx.stroke();
+    }
+  }
+  // rungs / ring seams (world-locked when rungOff is set) — the speed cue
+  const ds = [];
+  if (rungOff===null){ for(let k=0;k<24;k++){ const d=0.45+k*1.15; if(d<TUBE_END) ds.push(d); } }
+  else for (const z of S.rungs){ const d=z+rungOff; if (d>0.06 && d<TUBE_END) ds.push(d); }
+  for (const d of ds){
+    const pL = pt(d,-TUN_HW,CAM_Y), pR = pt(d,TUN_HW,CAM_Y);
+    const tL = pt(d,-TUN_HW,-TUN_CEIL), tR = pt(d,TUN_HW,-TUN_CEIL);
+    if (!pL||!pR||!tL||!tR) continue;
+    if (!shaft){
+      ctx.strokeStyle = rgb(V.grid, clamp((1-fogF(d))*0.9,0.06,0.9)*(0.7+0.3*pulse)*gA);
+      ctx.lineWidth = clamp(pL.s*0.012, 0.5, 2);
+      ctx.beginPath(); ctx.moveTo(pL.x,pL.y); ctx.lineTo(pR.x,pR.y); ctx.stroke();
+      ctx.strokeStyle = rgb(dimC(lerpC(V.wall,[255,255,255],0.18)), clamp((1-fogF(d))*0.30,0.03,0.30)*dim);
+      ctx.lineWidth = clamp(pL.s*0.008, 0.5, 1.4);
+      ctx.beginPath(); ctx.moveTo(pL.x,pL.y); ctx.lineTo(tL.x,tL.y); ctx.lineTo(tR.x,tR.y); ctx.lineTo(pR.x,pR.y); ctx.stroke();
+    } else {
+      // uniform 4-wall ring seam (no bright floor line — it's a vertical tube)
+      ctx.strokeStyle = rgb(V.grid, clamp((1-fogF(d))*0.34,0.03,0.34)*(0.7+0.3*pulse)*gA);
+      ctx.lineWidth = clamp(pL.s*0.009, 0.5, 1.5);
+      ctx.beginPath(); ctx.moveTo(pL.x,pL.y); ctx.lineTo(tL.x,tL.y); ctx.lineTo(tR.x,tR.y); ctx.lineTo(pR.x,pR.y); ctx.closePath(); ctx.stroke();
+    }
+  }
+
+  // ---- ceiling light strip ----
+  const s0 = pt(0.05,0,-TUN_CEIL), s1 = pt(TUBE_END,0,-TUN_CEIL);
+  if (s0 && s1){
+    ctx.globalCompositeOperation="lighter";
+    ctx.strokeStyle = rgb(V.strip, 0.10*lit*dim); ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(s0.x,s0.y); ctx.lineTo(s1.x,s1.y); ctx.stroke();
+    ctx.strokeStyle = rgb(V.strip, (0.32+0.06*Math.sin(S.time*2.1))*lit*dim); ctx.lineWidth = 1.3;
+    ctx.beginPath(); ctx.moveTo(s0.x,s0.y); ctx.lineTo(s1.x,s1.y); ctx.stroke();
+    ctx.globalCompositeOperation="source-over";
+  }
+
+  // ---- wall lamps (the parallax props; fade out as the launch takes over) ----
+  const lampA = (1-te) * dim * (locked?1:0.8);
+  if (lampA > 0.03){
+    for (let k=0;k<TUBE_LAMPS.length;k++){
+      const L = TUBE_LAMPS[k];
+      const uu = L.side*TUN_HW*0.985, vv = -L.y;
+      const n1 = pt(L.d, uu, vv), n2 = pt(L.d+L.len, uu, vv);
+      if (!n1||!n2) continue;
+      const fog = fogF(L.d);
+      ctx.strokeStyle = rgb(dimC(lerpC(V.wall,[0,0,0],0.35)), clamp(1-fog,0.15,1)*lampA);
+      ctx.lineWidth = clamp(n1.s*0.05, 1, 5);
+      ctx.beginPath(); ctx.moveTo(n1.x,n1.y); ctx.lineTo(n2.x,n2.y); ctx.stroke();
+      ctx.globalCompositeOperation="lighter";
+      const lcol = V.lamps[k%2];
+      ctx.strokeStyle = rgb(lcol, clamp((1-fog)*0.8,0,0.85)*lampA);
+      ctx.lineWidth = clamp(n1.s*0.022, 0.6, 3);
+      ctx.beginPath(); ctx.moveTo(n1.x,n1.y); ctx.lineTo(n2.x,n2.y); ctx.stroke();
+      const mx=(n1.x+n2.x)/2, my=(n1.y+n2.y)/2, rad=Math.max(n1.s*0.32, 3);
+      const g=ctx.createRadialGradient(mx,my,1, mx,my,rad);
+      g.addColorStop(0, rgb(lcol, 0.18*(1-fog)*lampA));
+      g.addColorStop(1, rgb(lcol, 0));
+      ctx.fillStyle=g; ctx.beginPath(); ctx.arc(mx,my,rad,0,6.283); ctx.fill();
+      ctx.globalCompositeOperation="source-over";
+    }
+  }
+
+  // ---- wind streaks during the launch — the walls rushing past ----
+  if (te > 0){
+    const streaks = 0.25 + 0.75*te;
+    ctx.globalCompositeOperation="lighter";
+    for (let k=0;k<9;k++){
+      const base = (k*1.13 + S.time*22) % 8.6;
+      const m = k%4, pos = ((k*2.3)%1.8)-0.9;
+      const uu = m===0? TUN_HW*0.93 : m===1? -TUN_HW*0.93 : pos*TUN_HW;
+      const vv = m===2? CAM_Y*0.93 : m===3? -TUN_CEIL*0.93 : pos;
+      const n1 = pt(0.3+base, uu, vv), n2 = pt(0.3+base+1.4, uu, vv);
+      if (!n1||!n2) continue;
+      ctx.strokeStyle = rgb(lerpC(V.sig,[255,255,255],0.55), 0.5*streaks);
+      ctx.lineWidth = clamp(n1.s*0.02, 0.6, 2);
+      ctx.beginPath(); ctx.moveTo(n1.x,n1.y); ctx.lineTo(n2.x,n2.y); ctx.stroke();
+    }
+    ctx.globalCompositeOperation="source-over";
+  }
+
+  if (!mOK) return;
+
+  // ---- soft breath of the destination's light at the mouth ----
+  {
+    const mcx=(mouth[0].x+mouth[2].x)/2, mcy=(mouth[0].y+mouth[2].y)/2;
+    const diag = Math.hypot(mouth[0].x-mouth[2].x, mouth[0].y-mouth[2].y);
+    ctx.globalCompositeOperation="lighter";
+    const g = ctx.createRadialGradient(mcx,mcy,1, mcx,mcy,Math.max(diag*0.55,2));
+    g.addColorStop(0, rgb(lerpC(V.sig,[255,255,255],0.3), (locked?0.22:0.08)*dim));
+    g.addColorStop(1, rgb(V.sig,0));
+    ctx.fillStyle=g; poly(mouth); ctx.fill();
+    ctx.globalCompositeOperation="source-over";
+  }
+
+  // ---- aim UI: door frame in the exit's wayfinding color, label + variant ----
+  ctx.strokeStyle = aim ? rgb(aim.col, (locked?0.9:0.4)*dim) : rgb([150,155,168], 0.25*dim);
+  ctx.lineWidth = locked?1.6:1;
+  poly(mouth); ctx.stroke();
+  if (aim && dim>0.15){
+    // just inside the door's top edge — dark tunnel ceiling behind the text,
+    // and clear of the DOM HUD that lives above the canvas center-top
+    const tx=(mouth[0].x+mouth[1].x)/2, ty=Math.min(mouth[0].y,mouth[1].y);
+    ctx.textAlign="center";
+    ctx.font="7px monospace";
+    ctx.fillStyle = locked ? rgb(aim.col,dim) : `rgba(255,255,255,${0.6*dim})`;
+    ctx.fillText(aim.label, tx, ty + 10);
+    ctx.font="6px monospace";
+    ctx.fillStyle = rgb(V.sig, (locked?0.95:0.65)*dim);
+    const tag = type==="climb" ? V.name+" ▲ CLIMB"   // ▲ up shaft
+              : type==="fall"  ? V.name+" ▼ FALL"    // ▼ down shaft
+              : V.name;
+    ctx.fillText(tag, tx, ty + 18);
+  }
+}
+
+function drawHubPortals(){
+  const committing = S.phase==="commit";
+  const chosen = committing ? S.ix.chosenExit : -1;
+  const te = committing ? 1-Math.pow(1-clamp(S.ix.commitT/COMMIT_DUR,0,1),3) : 0;
+  const R = GATE_CHAMBER_R;
+  const pushOff = te*(R+3.8);
+
+  // the entry tube first (under the exits): the tunnel you came in through,
+  // in its own variant. Skipped while the camera is still gliding IN through
+  // it — its opaque mouth-punch would black out the whole view.
+  if (!(S.phase==="hub" && S.ix.entryK < 0.95)){
+    drawHubTube([0,0,-1], null, false, 0.55, S.ix.entryVariant, null, 0, S.ix.entryMode);
+  }
+
+  // chosen exit draws last so the launch flies into it, over everything else
+  const order = [];
+  for (let i=0;i<EXITS.length;i++) if (i!==chosen) order.push(i);
+  if (chosen>=0) order.push(chosen);
+
+  for (const i of order){
+    const isChosen = committing && i===chosen;
+    const dim = (committing && !isChosen) ? clamp(1-te*0.9,0.05,1) : 1;
+    const locked = committing ? isChosen : S.ix.locked===i;
+    // rung sync: the fwd tube shares the world's rung set through the entry
+    // glide, and the chosen tube shares it through the commit push — so the
+    // preview's floor grid and the revealed tunnel's grid are the SAME lines,
+    // scrolling in phase across the crossfade
+    let rungOff = -R;
+    if (S.phase==="hub" && S.gate && i===0) rungOff = -(S.gate.z + 2*R);
+    if (isChosen) rungOff = pushOff - R;
+    drawHubTube(EXITS[i].dir, EXITS[i], locked, dim, S.ix.tubeVariants[i],
+                rungOff, isChosen ? te : 0, S.ix.tubeTypes[i]);
+  }
+}
+
+function drawHubReticle(){
+  const locked = S.ix.locked>=0;
+  const col = locked ? EXITS[S.ix.locked].col : [255,255,255];
+  ctx.strokeStyle = rgb(col, locked?0.95:0.55);
+  ctx.lineWidth = locked?1.6:1;
+  const r = locked ? 5+Math.sin(S.time*10)*0.6 : 4;
+  ctx.beginPath(); ctx.arc(CX,HCY,r,0,6.283); ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(CX-r-3,HCY); ctx.lineTo(CX-r,HCY);
+  ctx.moveTo(CX+r,HCY); ctx.lineTo(CX+r+3,HCY);
+  ctx.moveTo(CX,HCY-r-3); ctx.lineTo(CX,HCY-r);
+  ctx.moveTo(CX,HCY+r); ctx.lineTo(CX,HCY+r+3);
+  ctx.stroke();
+}
+
+// ============================================================================
+//  CHARACTER — procedural pixel diver (goggles, scarf, solar wings, grapple)
+// ============================================================================
+function drawCharacter(forceMode){
+  const inHub = forceMode ? forceMode==="hub"
+    : (S.phase==="hub" || S.phase==="commit" || S.phase==="crash" || S.phase==="gameover");
+  const inShaft = forceMode==="shaft";
+  const u = inHub ? 2.7 : 3.3 * (S.fov/FOV_BASE);    // px per sprite-pixel
+  let csx, feetY, rotZ;
+  if (inHub){
+    // resting float pose at the room center...
+    csx = CX + Math.sin(S.ix.enterT*0.7)*3;
+    feetY = HCY + 22 + Math.sin(S.ix.enterT*0.5)*2;
+    rotZ = Math.sin(S.ix.enterT*0.6)*0.22 + S.ix.yaw*0.12;
+    // ...blended from the runner's screen position on the way in, and back
+    // toward it on the way out, so the body never pops between renderers
+    if (S.phase==="hub" && S.ix.entryK<1){
+      csx = lerp(S.ix.charX0, csx, S.ix.entryK);
+      feetY = lerp(VH*0.855, feetY, S.ix.entryK);
+      rotZ *= S.ix.entryK;
+    } else if (S.phase==="commit"){
+      const te = 1-Math.pow(1-clamp(S.ix.commitT/COMMIT_DUR,0,1),3);
+      csx = lerp(csx, CX, te);
+      feetY = lerp(feetY, VH*0.855, te);
+      rotZ *= (1-te);
+    }
+  } else if (inShaft){
+    // floating in the shaft, projected at the diver's cross-section position;
+    // offset so the body straddles that point rather than hanging below it
+    csx = sprojX(S.shaftA, Z_CHAR);
+    feetY = sprojY(S.shaftB, Z_CHAR) + 10*u + S.bob;
+    rotZ = S.lean * 0.1;
+  } else if (forceMode==="walk"){
+    // standing/walking on a balcony deck (horizon camera); strafe moves the
+    // diver across, camera lags a touch for parallax
+    const z = 1.6;
+    csx = CX + (S.walkX - S.walkX*0.55) * (S.fov/z);
+    feetY = HORIZON + CAM_Y*(S.fov/z) + S.bob;
+    rotZ = S.lean * 0.1;
+  } else {
+    csx = CX + (S.playerX - S.cameraX) * scaleAt(Z_CHAR);
+    feetY = VH*0.855 + S.bob + S.floatY;
+    rotZ = S.lean * 0.12;
+  }
+  const boosting = S.boostT>0 && !inHub && !inShaft && forceMode!=="walk";
+
+  // ---- grapple line first (behind everything reads odd; draw to VP over sky but under body) ----
+  if (inHub){
+    const lockedIdx = S.phase==="commit" ? S.ix.chosenExit : S.ix.locked;
+    if (lockedIdx>=0){
+      const ex = EXITS[lockedIdx];
+      const p = projHub([ex.dir[0]*(GATE_CHAMBER_R+0.3), ex.dir[1]*(GATE_CHAMBER_R+0.3), ex.dir[2]*(GATE_CHAMBER_R+0.3)]);
+      if (p){
+        ctx.globalCompositeOperation="lighter";
+        ctx.strokeStyle = rgb(ex.col, 0.55+0.3*Math.sin(S.time*10));
+        ctx.lineWidth = 1.4;
+        ctx.beginPath(); ctx.moveTo(csx+4, feetY-16); ctx.lineTo(p.x,p.y); ctx.stroke();
+        ctx.globalCompositeOperation="source-over";
+      }
+    }
+  } else if (S.grapple>0.02){
+    // flat: grapple to the vanishing point. shaft (CLIMB): grapple UP the tube
+    // toward its vanishing point, selling the "pull yourself up" reach.
+    const handY = feetY - 15*u/3.3;
+    const ax = inShaft ? sprojX(0,Z_FAR) : CX;
+    const ay = inShaft ? sprojY(0,Z_FAR) : HORIZON;
+    ctx.globalCompositeOperation="lighter";
+    ctx.strokeStyle = rgb(P.grap, 0.6*S.grapple);
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(csx + 6, handY); ctx.lineTo(ax + rand(-1,1), ay + rand(-1,1)); ctx.stroke();
+    // anchor spark
+    ctx.fillStyle = rgb([255,255,255], 0.8*S.grapple);
+    ctx.fillRect(ax-2, ay-2, 4, 4);
+    ctx.globalCompositeOperation="source-over";
+  }
+
+  ctx.save();
+  ctx.translate(csx, feetY);
+  ctx.rotate(rotZ);
+
+  const R = (x,y,w,h,c)=>{ ctx.fillStyle = rgb(c); ctx.fillRect(x*u, y*u, w*u, h*u); };
+  // sprite coords: origin at feet-center, up is negative y
+
+  // ---- solar wings (behind body) ----
+  if (S.wing>0.02){
+    const open = S.wing;
+    for (const dir of [-1,1]){
+      ctx.save();
+      ctx.translate(dir*2*u, -13*u);
+      ctx.rotate(dir * (-0.9 + 0.35*Math.sin(S.time*4)) * open + (dir<0?0:0));
+      // flap subtly
+      const wingScale = 0.4 + 0.6*open;
+      ctx.scale(dir*wingScale, wingScale);
+      // frame
+      ctx.fillStyle = rgb(P.frame); ctx.fillRect(0,-1*u, 12*u, 2*u);
+      // 2 rows x 4 cols of cells
+      for(let r=0;r<3;r++) for(let c=0;c<4;c++){
+        const cx0 = (1+c*2.6)*u, cy0 = (-4+r*2.6)*u, cw=2.4*u, ch=2.4*u;
+        ctx.fillStyle = rgb(P.cell); ctx.fillRect(cx0,cy0,cw,ch);
+        ctx.fillStyle = rgb(P.cellhi); ctx.fillRect(cx0,cy0,cw,0.5*u);
+        ctx.fillStyle = rgb(P.cellgrid); ctx.fillRect(cx0,cy0,0.4*u,ch);
+      }
+      ctx.restore();
+    }
+  }
+
+  // ---- scarf (streaming) drawn behind torso, to the lean/wind side ----
+  {
+    const dir = boosting ? -1 : (S.lean>=0?-1:1);
+    const stream = boosting ? 1 : 0.45;
+    ctx.fillStyle = rgb(P.scarfsh);
+    let sxp = -1, syp = -15;
+    for(let i=0;i<7;i++){
+      const t=i/6;
+      const wob = Math.sin(S.time*8 - i*0.7)*(1.2+stream*2)*t;
+      const px2 = sxp + dir*(1.6+stream*3.2)*t*i*0.5;
+      const py2 = syp + wob + (boosting? 0.5 : 2.2)*i*0.5;
+      R(px2, py2, 2.2 - t*1.2, 2.0 - t*1.0, i%2?P.scarf:P.scarfsh);
+    }
+  }
+
+  // ---- legs (run cycle; fold up when gliding) ----
+  const gl = 1 - S.wing;
+  const swing = Math.sin(S.runPhase*2) * 2.2 * gl;
+  // left leg (steps opposite to the right)
+  R(-3, -6, 3, 6 - Math.abs(swing)*0.4, P.pants);
+  R(-3, -1.5, 3, 1.5, P.boot);
+  // right leg (offset by swing so the run cycle reads)
+  R(0.5 + swing*0.3, -6, 3, 6, P.pantssh);
+  R(0.5 + swing*0.3, -1.5, 3, 1.5, P.boot);
+
+  // ---- torso ----
+  R(-3.5, -14, 7, 8, P.top);
+  R(-3.5, -14, 7, 2, P.topsh);      // shoulder shade
+  R(-3.5, -8, 7, 2, P.pants);       // belt/pant top
+  // chest highlight
+  R(-1, -13, 2, 6, lerpC(P.top,[255,255,255],0.25));
+
+  // ---- arms ----
+  const armSwing = Math.sin(S.runPhase*2 + Math.PI) * 1.6 * gl;
+  if (boosting){
+    // right arm extended forward-up toward grapple
+    R(3, -14, 5, 2.4, P.top); R(7.5, -15, 2, 2.2, P.skin);
+    R(-6, -13, 3, 2.2, P.top); R(-6.5, -11, 2, 2, P.skin);
+  } else if (S.wing>0.5){
+    // arms out for glide
+    R(3.5, -13, 3.5, 2.2, P.top); R(6.5, -12.5, 2, 2, P.skin);
+    R(-7, -13, 3.5, 2.2, P.top); R(-8.5, -12.5, 2, 2, P.skin);
+  } else {
+    R(-5, -13 + armSwing*0.3, 2.4, 5, P.topsh); R(-5, -8.5 + armSwing*0.3, 2.4, 2, P.skin);
+    R(2.6, -13 - armSwing*0.3, 2.4, 5, P.top);  R(2.6, -8.5 - armSwing*0.3, 2.4, 2, P.skin);
+  }
+
+  // ---- head ----
+  R(-3, -20, 6, 6, P.skin);
+  R(-3, -20, 6, 1, P.skinsh);        // top shade under hair
+  R(2, -19, 1, 5, P.skinsh);         // side shade
+  // hair
+  R(-3.5, -21, 7, 2, P.hair);
+  R(-3.5, -21, 7, 0.8, P.hairhi);
+  R(3, -20, 1.4, 3, P.hair);         // side tuft
+  R(-3.6, -20, 1, 3, P.hair);
+  // goggles
+  R(-3, -17.5, 6, 2.6, P.gogf);
+  R(-2.4, -17, 2.2, 1.8, P.lens);
+  R(0.4, -17, 2.2, 1.8, P.lens);
+  R(-2.4, -17, 2.2, 0.7, P.lenshi);  // lens glint
+  R(0.4, -17, 2.2, 0.7, P.lenshi);
+  // strap
+  R(-3.4, -17.4, 6.8, 0.6, lerpC(P.gogf,[0,0,0],0.2));
+
+  ctx.restore();
+
+  // ---- boost speed-lines hugging the character ----
+  if (boosting){
+    ctx.globalCompositeOperation="lighter";
+    ctx.strokeStyle=rgb([200,240,255],0.5);
+    ctx.lineWidth=1;
+    for(let i=0;i<6;i++){
+      const yy = feetY - rand(4,22)*u/3.3, len=rand(14,34);
+      ctx.beginPath(); ctx.moveTo(csx-rand(6,14)*u/3.3, yy); ctx.lineTo(csx-rand(6,14)*u/3.3-len, yy+rand(-2,2)); ctx.stroke();
+    }
+    ctx.globalCompositeOperation="source-over";
+  }
+}
+
+// ============================================================================
+//  HUD
+// ============================================================================
+const el = {
+  distv:document.getElementById("distv"), chip:document.getElementById("chip"),
+  spdfill:document.getElementById("spdfill"),
+  ixtimer:document.getElementById("ixtimer"), ixhint:document.getElementById("ixhint"),
+  bB:document.getElementById("bB"), bG:document.getElementById("bG")
+};
+const MODE_COL = { BASE:"#ffd24a", GLIDE:"#6fd3e8", BOOST:"#8cf07a", HUB:"#c48cff", GRAPPLE:"#fff", CRASH:"#ff5a46", OVER:"#888" };
+let lastTouchLabel = "";
+function updateHUD(mode){
+  el.distv.innerHTML = (S.distance|0) + '<span style="font-size:.5em;opacity:.6"> m</span>';
+  el.chip.textContent = mode;
+  el.chip.style.color = MODE_COL[mode];
+  el.chip.style.borderColor = MODE_COL[mode];
+
+  const inHub = mode==="HUB";
+  el.ixtimer.classList.toggle("on", inHub);
+  el.ixhint.classList.toggle("on", inHub);
+  if (inHub) el.ixtimer.textContent = Math.max(1, Math.ceil(S.ix.timer));
+
+  if (inHub){
+    el.spdfill.style.width = clamp((S.ix.timer/HUB_TIMER)*100,0,100) + "%";
+    el.spdfill.style.background = "linear-gradient(90deg,#ff5a46,#ffd24a,#8cf07a)";
+  } else {
+    el.spdfill.style.width = clamp((S.speed/(BASE_SPEED*3))*100, 8, 100) + "%";
+    el.spdfill.style.background = mode==="BOOST"
+      ? "linear-gradient(90deg,#8cf07a,#d9ffcf)"
+      : mode==="GLIDE" ? "linear-gradient(90deg,#6fd3e8,#bfeff9)"
+      : "linear-gradient(90deg,#ffd24a,#ffcaa0)";
+  }
+
+  const wantLabel = inHub ? "hub" : "fly";
+  if (wantLabel !== lastTouchLabel){
+    lastTouchLabel = wantLabel;
+    el.bB.textContent = inHub ? "GRAPPLE" : "BOOST";
+    el.bG.textContent = inHub ? "LOOK ▲" : "GLIDE";
+  }
+}
+
+// ============================================================================
+//  MAIN LOOP
+// ============================================================================
+buildStatics();
+resetWorld();
+let last = performance.now();
+function frame(now){
+  let dt = (now-last)/1000; last = now;
+  dt = Math.min(dt, 0.05);
+  if (S.started && !S.paused) update(dt);
+  render();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// debug handle (used by automated checks; harmless in play)
+window.__vp = S;
+})();
+</script>
+</body>
+</html>
