@@ -20,6 +20,7 @@ number there, the HTML one is right.
 | ✅ | CLIMB / FALL vertical shafts, with conduits and balcony levels |
 | ✅ | Character model, wings stowed in the hallway and deployed in the shafts |
 | ✅ | Skydive and grapple-ascent poses, authored as bone deltas |
+| ✅ | Sentinels patrolling the hallways, with vision cones and a detection meter |
 | ⬜ | Balcony walking (latching onto a plate mid-fall) |
 | ⬜ | Audio |
 | ⬜ | Grapple line / VFX |
@@ -31,6 +32,8 @@ godot/
   project.godot        320x180 viewport, GL Compatibility renderer, input map
   scenes/main.tscn     one node; everything else is built in code
   assets/runner.glb    the fused character model (see below)
+  assets/sentinel.glb  the enemy unit
+  assets/gun.glb       its rifle, converted from the supplied .blend
   scripts/
     tuning.gd          constants ported 1:1 from the HTML build
     main.gd            phase machine + locomotion modes
@@ -38,11 +41,15 @@ godot/
     shaft.gd           the CLIMB / FALL tube, conduits and balconies
     hub.gd             the intersection cube and its five exits
     runner.gd          the character: mesh swap, animation, shaft poses
+    sentinel.gd        one enemy: model, rifle, vision cone, detection test
+    patrol.gd          streams sentinels and keeps the detection meter
     hud.gd             distance / mode chip / countdown
   shaders/
     corridor.gdshader  floor grid, wall lamps, ceiling strip
     shaft.gdshader     conduits down the tube wall, structural rings
     doorway.gdshader   an exit seen from inside the cube
+    vision_cone.gdshader   the sentinel's field of view, as a volume
+    vision_floor.gdshader  the same cone as a footprint on the deck
   tools/               dev-only capture harnesses, excluded from exports
 ```
 
@@ -77,6 +84,36 @@ that, a diver in a tube seen end-on just looks like someone standing up.
 Note the wings are skinned to the arms, so elbow angle opens and closes them:
 a literal 90-degree skydive tuck folds the wings shut, which is why the dive
 keeps a looser bend.
+
+## Sentinels and the vision cone
+
+An enemy stands in the hallway sweeping a cone of vision; staying out of it is
+the stealth. The cone the player sees is the cone that is tested —
+`Sentinel.sense()` and the mesh share `VISION_RANGE` and `VISION_HALF_ANGLE`,
+so there is no invisible hitbox to learn.
+
+Three things fell out of building it that are worth keeping in mind before
+retuning:
+
+- **The cone is drawn twice.** The volumetric cone alone is unreadable from
+  inside a corridor: its mouth is wider than the hallway, so you are already
+  in it before you can see its shape, and it just tints the screen. The
+  footprint on the deck (`vision_floor.gdshader`) is what the player actually
+  steers around; the volume is a backdrop.
+- **Cone size is squeezed from both ends.** The hallway is 5.8 m wide, so a
+  wide cone covers it wall to wall and nothing can be dodged. But the runner
+  crosses the whole cone in `range / 9.2` seconds, so a short cone can never
+  fill the meter at all. Long and narrow (12 degrees, 14 m) satisfies both.
+- **Closing on a sentinel can take you OUT of its cone**, because a fixed
+  lateral offset is a widening angle as you approach. That is a real tactic,
+  not a bug: hug the wall the sentinel is standing against.
+
+Being seen ends the run (it reuses the CRASH state, with a SPOTTED chip). That
+is the harshest option of several; `Patrol.step()` returns the moment of
+detection, so softening it to a speed penalty or an alarm is a small change.
+
+Not yet done: sentinels have no collision, so the runner passes through them,
+and they do not react when they see you — no shot, no chase.
 
 Two things worth knowing before editing:
 

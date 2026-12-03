@@ -112,6 +112,20 @@ const SHAFT_STEER := 4.2      ## cross-section movement, units/sec
 const SHAFT_LIMIT := TUN_HW * 0.62
 const PAN_MAX := TUN_HW * 0.52
 
+# ---- sentinels --------------------------------------------------------------
+## The vision cone is both the mesh and the test, so these drive both.
+## Two constraints fight here. The hallway is only 5.8 m wide, so a wide cone
+## covers it wall to wall and there is nothing to dodge. But the runner crosses
+## the whole cone in reach/9.2 seconds, so a short one can never fill the meter
+## at all. Long and narrow satisfies both: 12 degrees at 14 m is 1.5 m wide
+## where the player meets it, widening to roughly the corridor at the sentinel.
+const VISION_RANGE := 14.0        ## metres from the eye to the mouth of the cone
+const VISION_HALF_ANGLE := 12.0   ## degrees off centre
+const VISION_SWEEP_ARC := 46.0    ## degrees a standing unit sweeps either way
+const VISION_SWEEP_SPEED := 1.1
+const DETECT_FILL := 0.5          ## seconds squarely in a cone before you are seen
+const DETECT_DECAY := 1.0         ## seconds to clear a full meter once out of sight
+
 const MODE_COL := {
 	"BASE": Color8(255, 210, 74),
 	"GLIDE": Color8(111, 211, 232),
@@ -121,6 +135,7 @@ const MODE_COL := {
 	"HUB": Color8(196, 140, 255),
 	"GRAPPLE": Color8(255, 255, 255),
 	"CRASH": Color8(255, 90, 70),
+	"SPOTTED": Color8(255, 70, 60),
 }
 
 

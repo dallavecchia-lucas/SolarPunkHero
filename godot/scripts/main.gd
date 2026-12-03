@@ -46,12 +46,14 @@ var commit_from := Vector3.ZERO
 var chosen_exit := 0
 var crash_t := 0.0
 var shake := 0.0
+var spotted := false
 
 var _camera: Camera3D
 var _corridor: Corridor
 var _shaft: Shaft
 var _runner: Runner
 var _hub: Hub
+var _patrol: Patrol
 var _hud: Hud
 var _env: Environment
 
@@ -95,6 +97,9 @@ func _ready() -> void:
 
 	_runner = Runner.new()
 	add_child(_runner)
+
+	_patrol = Patrol.new()
+	add_child(_patrol)
 
 	_hub = Hub.new()
 	_hub.visible = false
@@ -145,6 +150,10 @@ func _place_world() -> void:
 	var flat := mode == Mode.FLAT
 	_corridor.visible = flat
 	_shaft.visible = not flat
+	# sentinels patrol the hallways only — the shafts are theirs to fall through
+	_patrol.visible = flat
+	if flat:
+		_patrol.reset()
 	# a shaft is read end-on, so it needs the fog to close in sooner than the
 	# hallway does or the whole tube stays legible to the vanishing point
 	_env.fog_depth_end = 55.0 if flat else 38.0
@@ -237,6 +246,10 @@ func _run_flat(delta: float, advanced: float) -> void:
 
 	_corridor.advance(advanced, grid_boost)
 
+	# the runner's chest is what the cones are tested against
+	if _patrol.step(delta, advanced, Vector3(player_x, 1.0, -Runner.AHEAD)):
+		_start_crash(true)
+
 	_camera.position = Vector3(camera_x, Tuning.CAM_Y, 0) + _shake_offset()
 	_camera.rotation = Vector3(0, 0, -(player_x - camera_x) * 0.08)
 	_runner.position = Vector3(player_x, 0, -Runner.AHEAD)
@@ -300,6 +313,7 @@ func _enter_hub() -> void:
 	# the chamber replaces the tube outright, as it does in the canvas build
 	_corridor.visible = false
 	_shaft.visible = false
+	_patrol.visible = false
 
 
 func _look_dir() -> Vector3:
@@ -382,8 +396,9 @@ func _finish_commit() -> void:
 
 
 # ---- failure ----------------------------------------------------------------
-func _start_crash() -> void:
+func _start_crash(was_spotted: bool = false) -> void:
 	phase = Phase.CRASH
+	spotted = was_spotted
 	crash_t = 0.0
 	shake = 9.0
 
@@ -406,6 +421,7 @@ func _restart() -> void:
 	boost_t = 0.0
 	boost_cd = 0.0
 	next_gate = randf_range(Tuning.GATE_FIRST_MIN, Tuning.GATE_FIRST_MAX)
+	spotted = false
 	_apply_variant(0)
 	_finish_commit()
 
@@ -423,10 +439,11 @@ func _update_hud() -> void:
 		Phase.COMMIT:
 			mode_name = "GRAPPLE"
 		Phase.CRASH:
-			mode_name = "CRASH"
+			mode_name = "SPOTTED" if spotted else "CRASH"
 		_:
 			if boost_t > 0.0 and mode == Mode.FLAT:
 				mode_name = "BOOST"
 			elif Input.is_action_pressed("glide") and mode == Mode.FLAT:
 				mode_name = "GLIDE"
-	_hud.update(distance, mode_name, Tuning.VARIANTS[variant]["name"], hub_timer, _hub.locked_label())
+	_hud.update(distance, mode_name, Tuning.VARIANTS[variant]["name"], hub_timer,
+		_hub.locked_label(), _patrol.detection)
