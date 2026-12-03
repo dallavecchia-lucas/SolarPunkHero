@@ -10,7 +10,7 @@ extends Node3D
 
 const TUN_R := Tuning.TUN_HW        ## the shaft is a round tube of the corridor's width
 const HEIGHT := 140.0
-const BALCONY_GAP := 6.5            ## world-depth between balcony levels
+const BALCONY_GAP := 11.0           ## world-depth between balcony levels
 const LEVELS := 20                  ## recycled levels, covering LEVELS * GAP metres
 
 var _wall_mat: ShaderMaterial

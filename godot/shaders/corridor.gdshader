@@ -1,15 +1,17 @@
-// Corridor surface — floor lane grid, wall lamp fixtures, ceiling light strip.
+// The hall's shell: deck, roof and the wall faces behind the galleries.
 //
-// The canvas build painted all of this per-frame in 2D. Here it is one shader
-// on four quads, and "scrolling" is a uniform: the corridor is a single static
-// mesh and only `scroll` advances, so there is no chunk streaming or object
-// recycling at all. UVs are in METRES (u = lateral, v = depth), which is what
-// lets the HTML spacing constants drop straight in.
+// One shader on four quads, with "scrolling" as a uniform — the shell is a
+// single static mesh and only `scroll` advances. UVs are in METRES
+// (u = lateral or height, v = depth), so every spacing below is a real
+// distance and reads at the hall's 28 m width.
+//
+// The bay geometry supplies columns, galleries, trusses and lamps; this is
+// only the surfaces they stand on.
 
 shader_type spatial;
 render_mode unshaded, cull_disabled, shadows_disabled, specular_disabled;
 
-// 0 = floor, 1 = wall, 2 = ceiling
+// 0 = deck, 1 = wall, 2 = roof
 uniform int kind : hint_range(0, 2) = 0;
 
 uniform vec4 base_color : source_color = vec4(0.38, 0.40, 0.43, 1.0);
@@ -17,25 +19,34 @@ uniform vec4 grid_color : source_color = vec4(1.0, 0.82, 0.29, 1.0);
 uniform vec4 strip_color : source_color = vec4(1.0, 0.96, 0.86, 1.0);
 uniform vec4 lamp_color : source_color = vec4(1.0, 0.84, 0.59, 1.0);
 
-uniform float bright = 0.58;      // per-surface shading multiplier
-uniform float scroll = 0.0;       // metres travelled — the whole illusion
-uniform float lane_w = 0.58;
-uniform float tun_hw = 2.9;
-uniform float rung_gap = 1.15;
-uniform float lamp_gap = 2.9;
-uniform float lamp_height = 1.6;  // wall-lamp centre, metres above the floor
-uniform float grid_boost = 0.0;   // 0..1, brightens the grid while boosting
+uniform float bright = 0.58;
+uniform float scroll = 0.0;
+uniform float tun_hw = 14.0;
+uniform float aisle = 6.0;
+uniform float rung_gap = 2.5;
+uniform float bay_len = 12.0;
+uniform float grid_boost = 0.0;
 
-// A crisp line at x == 0, roughly `w` metres wide but never thinner than one
-// pixel — fwidth keeps distant lines from dropping out and shimmering.
 float line_mask(float x, float w) {
 	float e = fwidth(x);
 	return 1.0 - smoothstep(w * 0.5, w * 0.5 + e, abs(x));
 }
 
-// Distance to the nearest repetition of `gap`, for the floor rungs and lamps.
 float repeat_dist(float v, float gap) {
 	return abs(fract(v / gap + 0.5) - 0.5) * gap;
+}
+
+// cheap value noise, for grime and damp patches
+float hash(vec2 p) {
+	return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453);
+}
+
+float noise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x),
+		mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
 }
 
 void fragment() {
@@ -44,31 +55,42 @@ void fragment() {
 	vec3 glow = vec3(0.0);
 
 	if (kind == 0) {
-		// ---- floor: four lane lines + the two wall joints, crossed by rungs --
-		float lanes = 0.0;
-		lanes = max(lanes, line_mask(p.x - lane_w * -1.5, 0.035));
-		lanes = max(lanes, line_mask(p.x - lane_w * -0.5, 0.035));
-		lanes = max(lanes, line_mask(p.x - lane_w * 0.5, 0.035));
-		lanes = max(lanes, line_mask(p.x - lane_w * 1.5, 0.035));
-		lanes = max(lanes, line_mask(abs(p.x) - tun_hw, 0.05));
-		float rungs = line_mask(repeat_dist(p.y, rung_gap), 0.03);
-		float g = max(lanes, rungs * 0.75);
-		glow += grid_color.rgb * g * (0.85 + grid_boost * 0.9);
+		// ---- deck: steel plate, painted aisle, and a rail road off to one side
+		float grime = noise(p * 0.22) * 0.35 + noise(p * 0.9) * 0.12;
+		col *= 0.78 + grime;
+
+		// plate seams
+		float seams = max(line_mask(repeat_dist(p.y, rung_gap), 0.05),
+			line_mask(repeat_dist(p.x, 4.0), 0.05));
+		col *= 1.0 - seams * 0.35;
+
+		// the painted aisle the runner keeps to
+		float lane = max(line_mask(abs(p.x) - aisle, 0.16),
+			line_mask(abs(p.x) - aisle * 0.5, 0.06) * 0.35);
+		glow += grid_color.rgb * lane * (0.75 + grid_boost * 0.8);
+
+		// rail road: two rails and sleepers, well off the aisle
+		float rails = max(line_mask(p.x + 9.4, 0.12), line_mask(p.x + 10.9, 0.12));
+		float sleeper = line_mask(repeat_dist(p.y, 1.4), 0.3)
+			* (1.0 - smoothstep(0.0, 1.2, abs(abs(p.x + 10.15) - 0.9)));
+		col = mix(col, vec3(0.16, 0.14, 0.13), sleeper * 0.8);
+		glow += vec3(0.45, 0.47, 0.5) * rails * 0.5;
+
+		// a damp sheen in the hollows
+		float wet = smoothstep(0.62, 0.95, noise(p * 0.16));
+		col = mix(col, col * 0.55 + vec3(0.05, 0.06, 0.08), wet * 0.7);
 	} else if (kind == 1) {
-		// ---- wall: lamp housings laid lengthwise, with a soft light pool -----
-		float along = repeat_dist(p.y, lamp_gap);
-		float housing = 1.0 - smoothstep(0.42, 0.48, along);
-		float band = 1.0 - smoothstep(0.05, 0.08, abs(p.x - lamp_height));
-		float core = housing * band;
-		float pool = (1.0 - smoothstep(0.0, 1.5, along)) * (1.0 - smoothstep(0.0, 1.1, abs(p.x - lamp_height)));
-		col = mix(col, col * 1.35, pool * 0.6);
-		glow += lamp_color.rgb * core;
+		// ---- wall: tall plate courses and vertical ribs, mostly in shadow
+		float course = line_mask(repeat_dist(p.x, 3.0), 0.06);
+		float rib = line_mask(repeat_dist(p.y, bay_len * 0.5), 0.12);
+		col *= 0.7 + noise(p * 0.3) * 0.4;
+		col *= 1.0 - course * 0.3;
+		col = mix(col, col * 1.25, rib * 0.5);
+		// the wall darkens toward the roof, where no light reaches
+		col *= mix(1.0, 0.45, clamp(p.x / 16.0, 0.0, 1.0));
 	} else {
-		// ---- ceiling: the single long light strip down the middle -----------
-		float strip = 1.0 - smoothstep(0.16, 0.22, abs(p.x));
-		float spill = 1.0 - smoothstep(0.2, 1.4, abs(p.x));
-		col = mix(col, col * 1.2, spill * 0.5);
-		glow += strip_color.rgb * strip;
+		// ---- roof: dark, since the trusses and glazing are real geometry
+		col *= 0.35 + noise(p * 0.5) * 0.2;
 	}
 
 	ALBEDO = col + glow;

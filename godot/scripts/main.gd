@@ -65,8 +65,8 @@ func _ready() -> void:
 	_env.background_mode = Environment.BG_COLOR
 	_env.fog_enabled = true
 	_env.fog_mode = Environment.FOG_MODE_DEPTH
-	_env.fog_depth_begin = 6.0
-	_env.fog_depth_end = 55.0
+	_env.fog_depth_begin = 10.0
+	_env.fog_depth_end = 72.0
 	_env.fog_depth_curve = 1.4
 	var we := WorldEnvironment.new()
 	we.environment = _env
@@ -74,12 +74,14 @@ func _ready() -> void:
 
 	# the model is lit, unlike the shader-painted world, so give it one key light
 	var key := DirectionalLight3D.new()
-	key.rotation_degrees = Vector3(-32, 18, 0)
-	key.light_energy = 2.2
+	# steep and weak: the hall is lit by its own lamps and the roof glazing,
+	# not by a sun. The key is only there to put edges on the structure.
+	key.rotation_degrees = Vector3(-62, 24, 0)
+	key.light_energy = 1.15
 	add_child(key)
 	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	_env.ambient_light_color = Color8(140, 150, 170)
-	_env.ambient_light_energy = 0.95
+	_env.ambient_light_color = Color8(96, 112, 140)
+	_env.ambient_light_energy = 0.46
 
 	_camera = Camera3D.new()
 	_camera.fov = 70.0
@@ -119,7 +121,8 @@ func _apply_variant(index: int) -> void:
 	_shaft.set_variant(variant)
 	var v: Dictionary = Tuning.VARIANTS[variant]
 	_env.background_color = v["dark"]
-	_env.fog_light_color = v["dark"]
+	# haze, not blackness: the far end of the hall should fade into lit dust
+	_env.fog_light_color = (v["dark"] as Color).lerp(v["strip"], 0.30)
 
 
 # ---- orientation ------------------------------------------------------------
@@ -156,7 +159,7 @@ func _place_world() -> void:
 		_patrol.reset()
 	# a shaft is read end-on, so it needs the fog to close in sooner than the
 	# hallway does or the whole tube stays legible to the vanishing point
-	_env.fog_depth_end = 55.0 if flat else 38.0
+	_env.fog_depth_end = 72.0 if flat else 45.0
 	if flat:
 		_runner.set_pose(Runner.Pose.RUN)
 	else:

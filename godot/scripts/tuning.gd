@@ -8,25 +8,36 @@ extends RefCounted
 ## anything in the HTML's `projection constants` block (FOV in px, HORIZON,
 ## Z_NEAR/Z_FAR), since a real 3D camera replaces all of that.
 
-# ---- corridor ---------------------------------------------------------------
-const LANE_W := 0.58          ## lane spacing; the grid and the tunnel derive from it
-const TUN_HW := 5.0 * LANE_W  ## tunnel half-width (~2.9) — deliberately wide
-const TUN_CEIL := 2.1         ## ceiling height above the camera axis
-const CAM_Y := 1.0            ## camera height above the floor
-const RUNG_GAP := 1.15        ## spacing of the floor grid's cross rungs
-const LAMP_GAP := 2.9         ## spacing of the wall lamp fixtures
+# ---- the hall ---------------------------------------------------------------
+## This is NOT the canvas build's corridor. That one was 5.8 m across with a
+## 3 m ceiling — a service duct. The hall is a foundry floor: 28 m wall to
+## wall, 19 m to the roof trusses, with stacked galleries up both sides. The
+## runner is meant to be a speck in it.
+const TUN_HW := 14.0          ## hall half-width
+const TUN_CEIL := 17.4        ## roof height above the camera axis
+const CAM_Y := 1.6            ## camera height above the deck
+const LANE_W := 0.58          ## kept: the shafts and old spacing maths use it
+const RUNG_GAP := 2.5         ## floor plate seams
+const LAMP_GAP := 2.9
+const BAY_LEN := 9.0          ## structural bay: columns, galleries, roof truss
+const DECK_YS := [4.8, 9.4, 14.0]   ## gallery levels up each wall
+const DECK_DEPTH := 4.2       ## how far a gallery juts in from the wall
+const AISLE := 6.0            ## the clear run down the middle
 
 # ---- locomotion -------------------------------------------------------------
-const BASE_SPEED := 9.2       ## world units / second
+## A bigger room needs more speed through it, or the bays crawl past.
+const BASE_SPEED := 13.0      ## world units / second
 const BOOST_MULT := 3.0
 const GLIDE_MULT := 0.5
-const STEER_SPEED := 6.0      ## analog slide across the floor, units/sec
-const STEER_LIMIT := TUN_HW * 0.86
+const STEER_SPEED := 9.0      ## analog slide across the floor, units/sec
+const STEER_LIMIT := AISLE    ## the runner stays in the central aisle
 const BOOST_DUR := 1.1
 const BOOST_CD := 1.7
 
 # ---- intersection ("hub") ---------------------------------------------------
-const GATE_CHAMBER_R := 4.5   ## half-extent of the cube you're suspended inside
+## The chamber has to swallow the hall's cross-section, or the doorways
+## overflow the cube — the same constraint the canvas build called out.
+const GATE_CHAMBER_R := 17.0  ## half-extent of the cube you're suspended inside
 const HUB_TIMER := 15.0       ## seconds to pick an exit
 const HUB_ENTRY_DUR := 0.75   ## camera glide from the tunnel mouth to cube centre
 const COMMIT_DUR := 0.58      ## grapple-launch tween
@@ -119,8 +130,8 @@ const PAN_MAX := TUN_HW * 0.52
 ## the whole cone in reach/9.2 seconds, so a short one can never fill the meter
 ## at all. Long and narrow satisfies both: 12 degrees at 14 m is 1.5 m wide
 ## where the player meets it, widening to roughly the corridor at the sentinel.
-const VISION_RANGE := 14.0        ## metres from the eye to the mouth of the cone
-const VISION_HALF_ANGLE := 12.0   ## degrees off centre
+const VISION_RANGE := 20.0        ## metres from the eye to the mouth of the cone
+const VISION_HALF_ANGLE := 13.0   ## degrees off centre
 const VISION_SWEEP_ARC := 46.0    ## degrees a standing unit sweeps either way
 const VISION_SWEEP_SPEED := 1.1
 const DETECT_FILL := 0.5          ## seconds squarely in a cone before you are seen

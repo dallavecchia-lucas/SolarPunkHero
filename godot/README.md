@@ -12,7 +12,8 @@ number there, the HTML one is right.
 | | |
 |---|---|
 | ✅ | Pixel look — 320×180 viewport, nearest-neighbour upscale |
-| ✅ | Empty hallway (no obstacles, no collectibles — matching the cleaned-up HTML build) |
+| ✅ | The hall: 28 m wide, 19 m to the roof, galleries, trusses, skylights |
+| ✅ | Empty of gameplay objects (no obstacles, no collectibles) — only sentinels |
 | ✅ | Analog steering, boost, glide, run/lean/bob animation |
 | ✅ | All four tunnel variants (SERVICE / FURNACE / CRYO / OVERGROWN) |
 | ✅ | Intersection: 5 exits, free-look aiming, lock, grapple-commit, 15 s timer, crash |
@@ -37,7 +38,7 @@ godot/
   scripts/
     tuning.gd          constants ported 1:1 from the HTML build
     main.gd            phase machine + locomotion modes
-    corridor.gd        the hallway — four quads and a scroll uniform
+    corridor.gd        the hall — scrolling shell plus recycled structural bays
     shaft.gd           the CLIMB / FALL tube, conduits and balconies
     hub.gd             the intersection cube and its five exits
     runner.gd          the character: mesh swap, animation, shaft poses
@@ -45,7 +46,8 @@ godot/
     patrol.gd          streams sentinels and keeps the detection meter
     hud.gd             distance / mode chip / countdown
   shaders/
-    corridor.gdshader  floor grid, wall lamps, ceiling strip
+    corridor.gdshader  deck plating, painted aisle, rail road, wall courses
+    light_shaft.gdshader   daylight through the roof glazing
     shaft.gdshader     conduits down the tube wall, structural rings
     doorway.gdshader   an exit seen from inside the cube
     vision_cone.gdshader   the sentinel's field of view, as a volume
@@ -115,11 +117,37 @@ detection, so softening it to a speed penalty or an alarm is a small change.
 Not yet done: sentinels have no collision, so the runner passes through them,
 and they do not react when they see you — no shot, no chase.
 
+## The hall
+
+The canvas build ran down a 5.8 m corridor with a 3 m ceiling — a service
+duct. The hall replaces it: **28 m wall to wall, 19 m to the roof trusses**,
+with three gallery levels up each side, columns, pipe runs, stairs, stacked
+containers and glazing along the ridge. The runner is meant to be a speck in
+it, and the camera sits at 1.6 m so you read the height.
+
+It is built in two layers for two different jobs:
+
+- **The shell** — deck, roof and wall faces: four static quads with a
+  scrolling shader, infinite and free, as the old corridor was.
+- **The bays** — everything structural, as real geometry on a 9 m pitch,
+  recycled as they pass. A room this size needs depth you travel *through*;
+  a parallax texture on a distant wall does not sell it. Each bay is merged
+  down to four meshes, so the whole hall is a few dozen draw calls.
+
+Scale changes that followed from it: the runner moves at 13 m/s (the bays
+crawl past at 9.2), steering is limited to the painted aisle rather than the
+full width, the intersection chamber grew to 17 m half-extent so the hall's
+cross-section fits through a doorway, and the shafts widened to match.
+
+Lighting is deliberately dim and warm: the key light is weak and steep, and
+the hall is lit by its own strip lamps and the roof glazing, with depth fog
+tinted toward the lamp colour so distance reads as haze rather than black.
+
 Two things worth knowing before editing:
 
-- **The corridor does not stream.** It is a single static mesh; only the shader's
-  `scroll` uniform advances. There is no chunk pool and no object recycling,
-  because an empty hallway needs neither.
+- **The shell does not stream, the bays do.** The shell is a single static
+  mesh whose shader `scroll` advances; the bays physically move and wrap.
+  There is still no gameplay-object pool, because the hall holds none.
 - **Aiming is a dot product.** The hand-rolled spherical-coords projection that
   made up most of the HTML hub is gone; `Hub.aim()` is the whole thing.
 
