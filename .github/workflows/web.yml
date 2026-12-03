@@ -1,0 +1,51 @@
+name: Build and publish web build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    # ships Godot plus the matching export templates
+    container: barichello/godot-ci:4.4.1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Put export templates where Godot looks for them
+        run: |
+          mkdir -p ~/.local/share/godot/export_templates
+          mv /root/.local/share/godot/export_templates/4.4.1.stable \
+             ~/.local/share/godot/export_templates/4.4.1.stable
+
+      - name: Export web build
+        run: |
+          mkdir -p build/web
+          godot --headless --path godot --export-release "Web"
+
+      - name: Keep the canvas original reachable alongside it
+        run: cp SolarPunkHero.html build/web/canvas.html
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+  deploy:
+    needs: export
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

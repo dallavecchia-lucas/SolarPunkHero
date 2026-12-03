@@ -1,0 +1,5 @@
+# Godot editor caches and import artifacts
+godot/.godot/
+godot/android/
+# local web/native exports — CI builds and publishes these
+build/

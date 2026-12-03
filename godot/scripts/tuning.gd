@@ -1,0 +1,112 @@
+class_name Tuning
+extends RefCounted
+## Tuning constants ported verbatim from the canvas build (../SolarPunkHero.html).
+##
+## The HTML game is the design reference: when a number here and a number there
+## disagree, the HTML one is right and this file is stale. Units are world
+## units and seconds in both, so values transfer 1:1 — what does NOT transfer is
+## anything in the HTML's `projection constants` block (FOV in px, HORIZON,
+## Z_NEAR/Z_FAR), since a real 3D camera replaces all of that.
+
+# ---- corridor ---------------------------------------------------------------
+const LANE_W := 0.58          ## lane spacing; the grid and the tunnel derive from it
+const TUN_HW := 5.0 * LANE_W  ## tunnel half-width (~2.9) — deliberately wide
+const TUN_CEIL := 2.1         ## ceiling height above the camera axis
+const CAM_Y := 1.0            ## camera height above the floor
+const RUNG_GAP := 1.15        ## spacing of the floor grid's cross rungs
+const LAMP_GAP := 2.9         ## spacing of the wall lamp fixtures
+
+# ---- locomotion -------------------------------------------------------------
+const BASE_SPEED := 9.2       ## world units / second
+const BOOST_MULT := 3.0
+const GLIDE_MULT := 0.5
+const STEER_SPEED := 6.0      ## analog slide across the floor, units/sec
+const STEER_LIMIT := TUN_HW * 0.86
+const BOOST_DUR := 1.1
+const BOOST_CD := 1.7
+
+# ---- intersection ("hub") ---------------------------------------------------
+const GATE_CHAMBER_R := 4.5   ## half-extent of the cube you're suspended inside
+const HUB_TIMER := 15.0       ## seconds to pick an exit
+const HUB_ENTRY_DUR := 0.75   ## camera glide from the tunnel mouth to cube centre
+const COMMIT_DUR := 0.58      ## grapple-launch tween
+const HUB_LOOK_SPEED := 1.7   ## radians/sec of free-look
+const LOCK_DOT := 0.93        ## aim tightness required to lock an exit
+const GATE_FIRST_MIN := 150.0
+const GATE_FIRST_MAX := 190.0
+const GATE_NEXT_MIN := 210.0
+const GATE_NEXT_MAX := 260.0
+
+# ---- the 4 tunnel variants --------------------------------------------------
+## One parameter set drives both the corridor you run down and the exit tubes
+## previewing it from inside an intersection — same rule as the HTML build:
+## never hardcode a visual param in one renderer, put it in the variant.
+const VARIANTS := [
+	{
+		"name": "SERVICE",
+		"wall": Color8(98, 101, 110),
+		"dark": Color8(13, 13, 17),
+		"grid": Color8(255, 208, 74),
+		"sig": Color8(255, 208, 74),
+		"strip": Color8(255, 244, 220),
+		"lamp": Color8(255, 214, 150),
+		"bright": Vector3(0.58, 0.44, 0.30),  # floor, wall, ceiling
+	},
+	{
+		"name": "FURNACE",
+		"wall": Color8(128, 86, 58),
+		"dark": Color8(22, 10, 7),
+		"grid": Color8(255, 126, 54),
+		"sig": Color8(255, 140, 66),
+		"strip": Color8(255, 178, 96),
+		"lamp": Color8(255, 150, 80),
+		"bright": Vector3(0.60, 0.46, 0.30),
+	},
+	{
+		"name": "CRYO",
+		"wall": Color8(86, 106, 128),
+		"dark": Color8(7, 13, 22),
+		"grid": Color8(110, 220, 255),
+		"sig": Color8(120, 225, 255),
+		"strip": Color8(214, 246, 255),
+		"lamp": Color8(150, 220, 255),
+		"bright": Vector3(0.66, 0.52, 0.36),
+	},
+	{
+		"name": "OVERGROWN",
+		"wall": Color8(74, 98, 70),
+		"dark": Color8(7, 13, 8),
+		"grid": Color8(150, 255, 110),
+		"sig": Color8(150, 255, 120),
+		"strip": Color8(204, 255, 178),
+		"lamp": Color8(170, 255, 150),
+		"bright": Vector3(0.54, 0.42, 0.27),
+	},
+]
+
+# ---- the 5 exits of an intersection -----------------------------------------
+## Directions are Godot world space, so "forward" is -Z (the HTML build used +Z
+## into the screen). Everything else matches the original exit table.
+const EXITS := [
+	{"key": "fwd", "dir": Vector3(0, 0, -1), "label": "STRAIGHT"},
+	{"key": "up", "dir": Vector3(0, 1, 0), "label": "UP"},
+	{"key": "down", "dir": Vector3(0, -1, 0), "label": "DOWN"},
+	{"key": "left", "dir": Vector3(-1, 0, 0), "label": "LEFT"},
+	{"key": "right", "dir": Vector3(1, 0, 0), "label": "RIGHT"},
+]
+
+const MODE_COL := {
+	"BASE": Color8(255, 210, 74),
+	"GLIDE": Color8(111, 211, 232),
+	"BOOST": Color8(140, 240, 122),
+	"HUB": Color8(196, 140, 255),
+	"GRAPPLE": Color8(255, 255, 255),
+	"CRASH": Color8(255, 90, 70),
+}
+
+
+## Every intersection offers all 4 variants across its 5 exits (one repeats).
+static func roll_exit_variants() -> Array[int]:
+	var a: Array[int] = [0, 1, 2, 3, randi() % 4]
+	a.shuffle()
+	return a
