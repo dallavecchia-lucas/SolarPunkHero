@@ -38,6 +38,7 @@ WANTED = {
     "container_side": (["Diffuse", "nor_gl"], 128, "shipping containers"),
     "blue_metal_plate": (["Diffuse", "nor_gl"], 128, "stacked crates"),
     "corrugated_iron_02": (["Diffuse"], 256, "shaft wall"),
+    "metal_plate": (["Diffuse", "nor_gl"], 256, "shaft bridges and landings"),
 }
 
 SUFFIX = {"Diffuse": "diff", "nor_gl": "nor", "Rough": "rough"}

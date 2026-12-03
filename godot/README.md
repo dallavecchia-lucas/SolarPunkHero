@@ -98,10 +98,33 @@ level is one merged set of meshes — catwalk ring, railing, brackets, pipe run,
 ladder, lamps, chains — instanced 16 times and wrapped as it passes, so the
 shaft is endless for a fixed cost.
 
-The **well** down the middle is the gameplay: galleries reach in to 9.6 m and
-the diver's cross-section is clamped inside that, so you fall through the hole
-rather than through the catwalks. Nothing collides yet, so this is currently a
-visual contract rather than an enforced one.
+The shaft is its own space, not the hall stood on end: **52 m across**, with
+galleries ringing a **34 m well** and levels every 15 m.
+
+The **well** down the middle is the gameplay. Galleries reach in to 17 m, and
+bridges cross the open middle, so the diver is clamped tighter still — 10.5 m,
+which clears both the spans and their own 1.8 m wing half-span. Nothing
+collides yet, so this is a visual contract rather than an enforced one.
+
+Gallery levels come in four kinds, dealt in rotation with jitter, because a
+stack of identical donuts reads as a corridor texture rather than a place:
+a full circuit, a broken arc, a thin catwalk set back with square landings
+hung off it, and a short arc with cantilevered platforms reaching into the
+well.
+
+**Bridges** are the one thing that cannot simply span the shaft: a
+full-diameter deck would run straight through the diver. They are dealt as
+either a chord passing outside the flight path, or a broken span whose middle
+section is missing — which also looks like somewhere a complex this old gave
+up repairing. The first attempt put the chords at the gallery edge, where they
+sat under the decks and never read as bridges at all; they now cross the open
+middle where you can see them coming.
+
+**Services** are what stop a big round room reading as a pipe: vertical runs
+with flange collars and wall brackets, three-pipe bundles, horizontal runs
+with elbows turning up the wall, valve wheels, junction boxes, ladders between
+levels, and chains hanging through the well. All of it is built one module
+tall, so it joins seamlessly as levels wrap past.
 
 Three things carry the depth:
 
@@ -115,6 +138,10 @@ Three things carry the depth:
   a cyan strip light reads as sci-fi, and this is a foundry.
 - **A hero light on the runner**, riding the camera side of the rig, because
   the character is backlit by the furnace falling and shadowed climbing.
+
+Shaft materials also carry a faint self-illumination the hall's do not need.
+The key light comes from above, so every gallery, bridge and platform is seen
+from underneath; without it they render as flat black cut-outs.
 
 Variant tint is deliberately held back here (`lerp` toward white) — at full
 strength it buries the rust and grating the shaft is built out of.

@@ -15,3 +15,4 @@ maps skip the colour steps — the vectors are data, not looks.
 - **container_side** — shipping containers
 - **blue_metal_plate** — stacked crates
 - **corrugated_iron_02** — shaft wall
+- **metal_plate** — shaft bridges and landings

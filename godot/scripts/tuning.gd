@@ -114,14 +114,22 @@ const EXIT_TYPES := {
 	"climb": {"fwd": "climb", "up": "fall", "down": "flat", "left": "flat", "right": "flat"},
 }
 
-# ---- shaft (vertical CLIMB / FALL tube) -------------------------------------
+# ---- shaft (vertical CLIMB / FALL well) -------------------------------------
+## The shaft is its own space, not the hall stood on end: 52 m across, with
+## galleries ringing a 34 m well. The hall's half-width is far too small for a
+## room that is supposed to read as the spine of the complex.
+const SHAFT_R := 26.0         ## shaft radius, wall to axis
+const SHAFT_WELL := 17.0      ## inner edge of the galleries — the clear drop
+const SHAFT_LEVEL_GAP := 15.0 ## height between ring galleries
 const FALL_MULT := 0.36       ## a fall is a gentle drift, not a plummet
 const FALL_BOOST := 0.85
 const CLIMB_MULT := 0.62
 const CLIMB_BOOST := 1.0
-const SHAFT_STEER := 4.2      ## cross-section movement, units/sec
-const SHAFT_LIMIT := 8.2   ## inside Shaft.WELL_R, so you fall through the hole
-const PAN_MAX := 5.0
+const SHAFT_STEER := 7.0      ## cross-section movement, units/sec
+## Tighter than the well's 17 m: bridges cross the open middle, so the flight
+## path has to clear them AND the diver's 1.8 m wing half-span.
+const SHAFT_LIMIT := 10.5
+const PAN_MAX := 7.0
 
 # ---- sentinels --------------------------------------------------------------
 ## The vision cone is both the mesh and the test, so these drive both.

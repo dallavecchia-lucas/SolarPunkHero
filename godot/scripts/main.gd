@@ -178,7 +178,10 @@ func _place_world() -> void:
 		_patrol.spotted = false
 	# a shaft is read end-on, so it needs the fog to close in sooner than the
 	# hallway does or the whole tube stays legible to the vanishing point
-	_env.fog_depth_end = 72.0 if flat else 80.0
+	_env.fog_depth_end = 72.0 if flat else 120.0
+	# a shaft is lit from its own galleries, and the camera spends its time
+	# looking at undersides: it needs more bounce than the hall does
+	_env.ambient_light_energy = 0.46 if flat else 0.62
 	if flat:
 		_runner.set_pose(Runner.Pose.RUN)
 	else:
