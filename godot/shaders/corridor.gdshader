@@ -30,9 +30,12 @@ uniform float grid_boost = 0.0;
 // Poly Haven (CC0), tiled in metres. The shell is unshaded, so only the
 // diffuse is any use here — it carries grain and colour variation that no
 // amount of value noise was going to fake.
-uniform sampler2D deck_tex : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D wall_tex : source_color, filter_linear_mipmap, repeat_enable;
-uniform float deck_tile = 3.5;    // metres per tile
+// filter_nearest keeps the texels hard the way the console had them; the
+// mipmaps are the one concession, because a 28 m deck without them shimmers
+// into noise at this resolution.
+uniform sampler2D deck_tex : source_color, filter_nearest_mipmap, repeat_enable;
+uniform sampler2D wall_tex : source_color, filter_nearest_mipmap, repeat_enable;
+uniform float deck_tile = 4.5;    // metres per tile
 uniform float wall_tile = 6.0;
 
 float line_mask(float x, float w) {
@@ -64,10 +67,13 @@ void fragment() {
 
 	if (kind == 0) {
 		// ---- deck: concrete, painted aisle, and a rail road off to one side
+		// mixed toward flat rather than multiplied straight: the worn patches
+		// in this map are near-black, and at full strength the deck turned
+		// into an oil slick
 		vec3 grain = texture(deck_tex, p / deck_tile).rgb;
-		col *= grain * 1.9;
+		col *= mix(vec3(1.0), grain * 2.4, 0.68);
 		// large-scale blotching, so the tiling does not read as a repeat
-		col *= 0.8 + noise(p * 0.07) * 0.45;
+		col *= 0.88 + noise(p * 0.07) * 0.3;
 
 		// plate seams
 		float seams = max(line_mask(repeat_dist(p.y, rung_gap), 0.05),

@@ -49,6 +49,7 @@ godot/
   shaders/
     corridor.gdshader  deck plating, painted aisle, rail road, wall courses
     light_shaft.gdshader   daylight through the roof glazing
+    ps1_post.gdshader      15-bit colour and ordered dither, over the whole frame
     shaft.gdshader     conduits down the tube wall, structural rings
     doorway.gdshader   an exit seen from inside the cube
     vision_cone.gdshader   the sentinel's field of view, as a volume
@@ -140,14 +141,43 @@ crawl past at 9.2), steering is limited to the painted aisle rather than the
 full width, the intersection chamber grew to 17 m half-extent so the hall's
 cross-section fits through a doorway, and the shafts widened to match.
 
-Surfaces are Poly Haven textures (CC0), fetched and downscaled by
-`../tools/fetch_polyhaven.py` — concrete on the deck, factory plate on the
-walls, rusted steel on the structure, container sides on the crates,
-corrugated iron in the shafts. They are pulled at 1k and resampled to 512:
-tiled over metres of surface at a 320x180 render, nothing past that is
-visible, and the whole set is 324 KB. The shell shader is unshaded, so it
-takes diffuse only; the bay materials are lit and use normal and roughness
-too, mapped triplanar because the generated box geometry has no real UVs.
+## Surfaces, and the PS1 look
+
+The game reads as a PS1 title and that is deliberate, so "better textures"
+does not mean bigger ones. Source material is Poly Haven (CC0), pulled at 2k
+by `../tools/fetch_polyhaven.py` and then put through the pipeline a 1995
+artist would have used:
+
+- downsampled to 256 px (128 for crates and containers) — PS1 texture-page
+  territory
+- contrast and saturation pushed, the way hand-painted low-res art was, so
+  the surface still reads once it is a hundred pixels wide
+- quantised to **15-bit colour** (5 bits per channel) with a 4x4 ordered
+  Bayer dither, which is what the console's framebuffer did
+
+Normal and roughness maps skip the colour steps: those are vectors, not
+looks. The whole set is ~620 KB.
+
+Sampling is **nearest everywhere** — `filter_nearest_mipmap` in the shell
+shaders, `TEXTURE_FILTER_NEAREST_WITH_MIPMAPS` on the bay materials. That one
+setting is most of what holds the look; linear filtering turns it into a
+generic modern low-poly game immediately. Mipmaps are the single concession,
+because a 28 m deck without them shimmers into noise at this resolution.
+
+`shaders/ps1_post.gdshader` then puts the whole frame through the same 15-bit
+dither, so lit geometry, fog and light shafts match the textures instead of
+sitting on smooth gradients behind them. It runs on a CanvasLayer below the
+HUD, so text stays clean.
+
+Two things that bit while tuning, both the same mistake: multiplying a tint
+straight by a texture. `concrete_floor_painted` has near-black worn patches
+and turned the deck into an oil slick; the shaft's corrugated iron took the
+tube to black and the balconies with it. Both are now mixed toward flat
+(`mix(vec3(1.0), tex * k, 0.6-0.7)`) rather than multiplied.
+
+The shell shader is unshaded, so it takes diffuse only; the bay materials are
+lit and use normal and roughness too, mapped triplanar because the generated
+box geometry has no real UVs.
 
 Lighting is deliberately dim and warm: the key light is weak and steep, and
 the hall is lit by its own strip lamps and the roof glazing, with depth fog

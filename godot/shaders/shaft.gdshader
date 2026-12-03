@@ -12,10 +12,10 @@ uniform vec4 warm_color : source_color = vec4(0.72, 0.52, 0.34, 1.0);
 uniform vec4 cool_color : source_color = vec4(0.55, 0.62, 0.70, 1.0);
 uniform vec4 sig_color : source_color = vec4(1.0, 0.82, 0.29, 1.0);
 
-uniform float bright = 0.40;
+uniform float bright = 0.52;
 uniform float scroll = 0.0;
 uniform float ring_gap = 6.5;     // structural ring every balcony level
-uniform sampler2D wall_tex : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D wall_tex : source_color, filter_nearest_mipmap, repeat_enable;
 uniform float wall_tile = 5.0;
 uniform float circumference = 88.0;
 
@@ -37,8 +37,11 @@ void fragment() {
 	float u = UV.x;
 	float v = UV.y * v_scale + scroll;
 	vec3 col = base_color.rgb * bright;
-	// corrugated plate, wrapped around the tube (Poly Haven, CC0)
-	col *= texture(wall_tex, vec2(u * circumference, v) / wall_tile).rgb * 2.0;
+	// corrugated plate, wrapped around the tube (Poly Haven, CC0). Mixed
+	// toward flat rather than multiplied straight, or the tube goes black and
+	// takes the balconies with it.
+	vec3 plate = texture(wall_tex, vec2(u * circumference, v) / wall_tile).rgb;
+	col *= mix(vec3(1.0), plate * 2.3, 0.62);
 
 	// longitudinal conduits
 	for (int i = 0; i < PIPE_COUNT; i++) {

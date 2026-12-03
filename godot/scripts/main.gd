@@ -107,7 +107,21 @@ func _ready() -> void:
 	_hub.visible = false
 	add_child(_hub)
 
+	# the dither pass sits between the world and the HUD: everything 3D goes
+	# through the console's 15-bit framebuffer, the text does not
+	var post := CanvasLayer.new()
+	post.layer = 0
+	var screen := ColorRect.new()
+	screen.set_anchors_preset(Control.PRESET_FULL_RECT)
+	screen.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var post_mat := ShaderMaterial.new()
+	post_mat.shader = load("res://shaders/ps1_post.gdshader")
+	screen.material = post_mat
+	post.add_child(screen)
+	add_child(post)
+
 	_hud = Hud.new()
+	_hud.layer = 2
 	add_child(_hud)
 
 	_apply_variant(0)

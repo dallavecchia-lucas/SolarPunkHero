@@ -23,8 +23,7 @@ const BAYS := 13
 
 var _shell: Array[ShaderMaterial] = []
 var _bays: Array[Node3D] = []
-var _struct_mat: StandardMaterial3D
-var _clutter_mat: StandardMaterial3D
+var _mats := {}
 var _glow_mat: StandardMaterial3D
 var _shaft_mat: ShaderMaterial
 var _scroll := 0.0
@@ -82,8 +81,8 @@ func _add_quad(shader: Shader, kind: int, verts: Array, uvs: Array) -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = shader
 	mat.set_shader_parameter("kind", kind)
-	mat.set_shader_parameter("deck_tex", load("res://assets/textures/brushed_concrete_diff.jpg"))
-	mat.set_shader_parameter("wall_tex", load("res://assets/textures/factory_wall_diff.jpg"))
+	mat.set_shader_parameter("deck_tex", load("res://assets/textures/concrete_floor_painted_diff.png"))
+	mat.set_shader_parameter("wall_tex", load("res://assets/textures/factory_wall_diff.png"))
 	mat.set_shader_parameter("tun_hw", Tuning.TUN_HW)
 	mat.set_shader_parameter("aisle", Tuning.AISLE)
 	mat.set_shader_parameter("rung_gap", Tuning.RUNG_GAP)
@@ -98,38 +97,41 @@ func _add_quad(shader: Shader, kind: int, verts: Array, uvs: Array) -> void:
 
 
 # ---- bay construction -------------------------------------------------------
+## Bay surfaces are lit, unlike the shader-painted shell: the key light is what
+## gives beams and gallery slabs their edges, and edges are what sell the scale.
+##
+## All of them are textured triplanar, because the bay boxes are generated with
+## crude UVs and authoring real ones for geometry seen from thirty metres away
+## is not worth it. Local rather than world triplanar, so a texture does not
+## swim across a bay as it streams past. Filtering is nearest everywhere — that
+## single setting is most of what keeps this looking like a PS1 title.
 func _build_materials() -> void:
-	# lit, unlike the shader-painted shell: the key light is what gives beams
-	# and gallery slabs their edges, and edges are what sell the scale
-	# Triplanar, because the bay boxes are generated with crude UVs — mapping
-	# them properly would mean authoring UVs for geometry that is only ever
-	# seen from thirty metres away. Local, not world, so the texture does not
-	# swim across a bay as it streams past.
-	_struct_mat = StandardMaterial3D.new()
-	_struct_mat.roughness = 0.92
-	_struct_mat.metallic = 0.1
-	_struct_mat.albedo_texture = load("res://assets/textures/rusty_metal_diff.jpg")
-	_struct_mat.normal_enabled = true
-	_struct_mat.normal_texture = load("res://assets/textures/rusty_metal_nor.jpg")
-	_struct_mat.roughness_texture = load("res://assets/textures/rusty_metal_rough.jpg")
-	_struct_mat.uv1_triplanar = true
-	_struct_mat.uv1_scale = Vector3(0.45, 0.45, 0.45)
-
-	# crates and containers read as separate objects, so they get their own
-	# darker, flatter material rather than looking like cast structure
-	_clutter_mat = StandardMaterial3D.new()
-	_clutter_mat.roughness = 1.0
-	_clutter_mat.albedo_texture = load("res://assets/textures/container_side_diff.jpg")
-	_clutter_mat.normal_enabled = true
-	_clutter_mat.normal_texture = load("res://assets/textures/container_side_nor.jpg")
-	_clutter_mat.uv1_triplanar = true
-	_clutter_mat.uv1_scale = Vector3(0.4, 0.4, 0.4)
+	_mats["struct"] = _textured("rusty_metal", 0.45, 0.92, true)
+	_mats["walk"] = _textured("metal_grate_rusty", 0.6, 0.85, false)
+	_mats["container"] = _textured("container_side", 0.4, 1.0, false)
+	_mats["crate"] = _textured("blue_metal_plate", 0.55, 0.85, false)
 
 	_glow_mat = StandardMaterial3D.new()
 	_glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
 	_shaft_mat = ShaderMaterial.new()
 	_shaft_mat.shader = load("res://shaders/light_shaft.gdshader")
+
+
+func _textured(asset: String, scale: float, rough: float,
+		with_rough_map: bool) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.roughness = rough
+	mat.metallic = 0.1
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+	mat.albedo_texture = load("res://assets/textures/%s_diff.png" % asset)
+	mat.normal_enabled = true
+	mat.normal_texture = load("res://assets/textures/%s_nor.png" % asset)
+	if with_rough_map:
+		mat.roughness_texture = load("res://assets/textures/%s_rough.png" % asset)
+	mat.uv1_triplanar = true
+	mat.uv1_scale = Vector3(scale, scale, scale)
+	return mat
 
 
 func _build_bays() -> void:
@@ -141,22 +143,18 @@ func _build_bays() -> void:
 		add_child(bay)
 		_bays.append(bay)
 
-		var structure := SurfaceTool.new()
-		structure.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var glow := SurfaceTool.new()
-		glow.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var shafts := SurfaceTool.new()
-		shafts.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var clutter := SurfaceTool.new()
-		clutter.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var parts := {}
+		for key in ["struct", "walk", "container", "crate", "glow", "beam"]:
+			parts[key] = SurfaceTool.new()
+			parts[key].begin(Mesh.PRIMITIVE_TRIANGLES)
 
-		_build_sides(structure, glow, clutter, rng, i)
-		_build_roof(structure, glow, shafts)
+		_build_sides(parts, rng, i)
+		_build_roof(parts)
 
-		_commit(bay, structure, _struct_mat)
-		_commit(bay, clutter, _clutter_mat)
-		_commit(bay, glow, _glow_mat)
-		_commit(bay, shafts, _shaft_mat)
+		for key in ["struct", "walk", "container", "crate"]:
+			_commit(bay, parts[key], _mats[key])
+		_commit(bay, parts["glow"], _glow_mat)
+		_commit(bay, parts["beam"], _shaft_mat)
 
 
 func _commit(bay: Node3D, st: SurfaceTool, mat: Material) -> void:
@@ -170,8 +168,10 @@ func _commit(bay: Node3D, st: SurfaceTool, mat: Material) -> void:
 
 ## Columns, three gallery decks, railings, pipe runs and ground clutter, both
 ## sides of the hall.
-func _build_sides(st: SurfaceTool, glow: SurfaceTool, clutter: SurfaceTool,
-		rng: RandomNumberGenerator, index: int) -> void:
+func _build_sides(parts: Dictionary, rng: RandomNumberGenerator, index: int) -> void:
+	var st: SurfaceTool = parts["struct"]
+	var walk: SurfaceTool = parts["walk"]
+	var glow: SurfaceTool = parts["glow"]
 	var hw := Tuning.TUN_HW
 	var ceiling := Tuning.CAM_Y + Tuning.TUN_CEIL
 	var depth: float = Tuning.DECK_DEPTH
@@ -188,8 +188,8 @@ func _build_sides(st: SurfaceTool, glow: SurfaceTool, clutter: SurfaceTool,
 		for level in Tuning.DECK_YS.size():
 			var y: float = Tuning.DECK_YS[level]
 			var inner: float = s * (hw - depth)
-			# the deck slab
-			_box(st, Vector3(s * (hw - depth * 0.5), y, 0), Vector3(depth, 0.35, run))
+			# the deck slab — grating, so you can see through a gallery floor
+			_box(walk, Vector3(s * (hw - depth * 0.5), y, 0), Vector3(depth, 0.35, run))
 			# railing: two rails and a few posts along the inner edge
 			for rail_y in [y + 0.65, y + 1.2]:
 				_box(st, Vector3(inner, rail_y, 0), Vector3(0.1, 0.1, run))
@@ -208,22 +208,25 @@ func _build_sides(st: SurfaceTool, glow: SurfaceTool, clutter: SurfaceTool,
 			var mid := (Tuning.DECK_YS[0] + Tuning.DECK_YS[1]) * 0.5
 			var length := sqrt(rise * rise + 36.0)
 			var tilt := atan2(rise, 6.0)
-			_box(st, Vector3(s * (hw - depth - 0.9), mid, 0.5),
+			_box(walk, Vector3(s * (hw - depth - 0.9), mid, 0.5),
 				Vector3(1.7, 0.3, length), Basis(Vector3.RIGHT, tilt))
 
 		# containers and crates stacked against the wall
 		if (index + int(s)) % 2 == 0:
 			var h := rng.randf_range(2.2, 2.8)
-			_box(clutter, Vector3(s * (hw - depth - 1.9), h * 0.5,
+			_box(parts["container"], Vector3(s * (hw - depth - 1.9), h * 0.5,
 				rng.randf_range(-2.0, 2.0)), Vector3(2.4, h, 5.0))
 			if rng.randf() < 0.5:
-				_box(clutter, Vector3(s * (hw - depth - 2.1), h + 0.7,
+				_box(parts["crate"], Vector3(s * (hw - depth - 2.1), h + 0.7,
 					rng.randf_range(-1.5, 1.5)), Vector3(1.6, 1.4, 2.2))
 
 
 ## Roof trusses across the hall, with a glazed ridge and the light coming down
 ## through it — the strongest read of height in the reference.
-func _build_roof(st: SurfaceTool, glow: SurfaceTool, shafts: SurfaceTool) -> void:
+func _build_roof(parts: Dictionary) -> void:
+	var st: SurfaceTool = parts["struct"]
+	var glow: SurfaceTool = parts["glow"]
+	var shafts: SurfaceTool = parts["beam"]
 	var hw := Tuning.TUN_HW
 	var ceiling := Tuning.CAM_Y + Tuning.TUN_CEIL
 	var tie := ceiling - 3.4
@@ -306,8 +309,10 @@ func set_variant(index: int) -> void:
 		# surfaces were added floor, ceiling, wall, wall
 		mat.set_shader_parameter("bright", [b.x, b.z, b.y, b.y][i])
 
-	_struct_mat.albedo_color = v["wall"] * 0.95
-	_clutter_mat.albedo_color = v["wall"] * 0.75
+	_mats["struct"].albedo_color = v["wall"] * 0.95
+	_mats["walk"].albedo_color = v["wall"] * 0.8
+	_mats["container"].albedo_color = v["wall"] * 0.75
+	_mats["crate"].albedo_color = v["wall"] * 0.8
 	_glow_mat.albedo_color = v["lamp"]
 	_shaft_mat.set_shader_parameter("tint", v["strip"])
 
