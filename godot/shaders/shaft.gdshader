@@ -23,10 +23,10 @@ uniform float v_scale = 140.0;   // mesh height, so UV.y becomes metres
 
 // Conduits, as angle fractions: warm supply lines and cool data/coolant runs,
 // matching SHAFT_PIPES in the canvas build.
-const int PIPE_COUNT = 6;
-const float PIPE_ANG[6] = float[](0.06, 0.21, 0.37, 0.54, 0.71, 0.88);
-const float PIPE_W[6] = float[](0.009, 0.005, 0.011, 0.006, 0.010, 0.005);
-const float PIPE_WARM[6] = float[](1.0, 0.0, 1.0, 0.0, 1.0, 0.0);
+const int PIPE_COUNT = 3;
+const float PIPE_ANG[3] = float[](0.13, 0.46, 0.79);
+const float PIPE_W[3] = float[](0.006, 0.004, 0.005);
+const float PIPE_WARM[3] = float[](1.0, 0.0, 1.0);
 
 float ang_dist(float a, float b) {
 	float d = abs(fract(a - b + 0.5) - 0.5);
@@ -62,7 +62,7 @@ void fragment() {
 	// structural rings at every balcony level
 	float ring = abs(fract(v / ring_gap + 0.5) - 0.5) * ring_gap;
 	float ring_m = 1.0 - smoothstep(0.035, 0.035 + fwidth(v) + 0.01, ring);
-	col = mix(col, sig_color.rgb * 0.40, ring_m * 0.7);
+	col = mix(col, sig_color.rgb * 0.22, ring_m * 0.5);
 
 	ALBEDO = col;
 }

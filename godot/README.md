@@ -40,7 +40,7 @@ godot/
     tuning.gd          constants ported 1:1 from the HTML build
     main.gd            phase machine + locomotion modes
     corridor.gd        the hall — scrolling shell plus recycled structural bays
-    shaft.gd           the CLIMB / FALL tube, conduits and balconies
+    shaft.gd           the CLIMB / FALL shaft: ring galleries, services, furnace
     hub.gd             the intersection cube and its five exits
     runner.gd          the character: mesh swap, animation, shaft poses
     sentinel.gd        one enemy: model, rifle, vision cone, detection test
@@ -50,7 +50,8 @@ godot/
     corridor.gdshader  deck plating, painted aisle, rail road, wall courses
     light_shaft.gdshader   daylight through the roof glazing
     ps1_post.gdshader      15-bit colour and ordered dither, over the whole frame
-    shaft.gdshader     conduits down the tube wall, structural rings
+    shaft.gdshader     plating and faint conduits on the shaft wall
+    furnace.gdshader   the fire far below, and the daylight far above
     doorway.gdshader   an exit seen from inside the cube
     vision_cone.gdshader   the sentinel's field of view, as a volume
     vision_floor.gdshader  the same cone as a footprint on the deck
@@ -88,6 +89,35 @@ that, a diver in a tube seen end-on just looks like someone standing up.
 Note the wings are skinned to the arms, so elbow angle opens and closes them:
 a literal 90-degree skydive tuck folds the wings shut, which is why the dive
 keeps a looser bend.
+
+## The shafts
+
+Structured exactly like the hall, for the same reasons: a scrolling shader
+shell (the tube wall) plus real geometry that streams past (the levels). A
+level is one merged set of meshes — catwalk ring, railing, brackets, pipe run,
+ladder, lamps, chains — instanced 16 times and wrapped as it passes, so the
+shaft is endless for a fixed cost.
+
+The **well** down the middle is the gameplay: galleries reach in to 9.6 m and
+the diver's cross-section is clamped inside that, so you fall through the hole
+rather than through the catwalks. Nothing collides yet, so this is currently a
+visual contract rather than an enforced one.
+
+Three things carry the depth:
+
+- **The furnace.** Two stacked discs of light 34 m and 62 m below, never
+  reached. Without something burning down there a shaft reads as a tube with
+  nothing at either end. Daylight sits 66 m above to answer it, so climbing
+  has somewhere to be going.
+- **Strip lights under the decks.** The key light comes from above, so
+  climbing means looking at the underside of every gallery — without these the
+  shaft is a stack of black rings. They are sodium-warm whatever the variant:
+  a cyan strip light reads as sci-fi, and this is a foundry.
+- **A hero light on the runner**, riding the camera side of the rig, because
+  the character is backlit by the furnace falling and shadowed climbing.
+
+Variant tint is deliberately held back here (`lerp` toward white) — at full
+strength it buries the rust and grating the shaft is built out of.
 
 ## Sentinels and the vision cone
 

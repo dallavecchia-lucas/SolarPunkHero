@@ -74,6 +74,18 @@ func _ready() -> void:
 	_model.rotation.y = MODEL_YAW
 	add_child(_model)
 
+	# A hero light riding the camera side of the rig. The world's key light
+	# comes from above, which is fine in the hall but turns the runner into a
+	# silhouette in a shaft — climbing means the camera looks at their
+	# underside, falling means they are backlit by the furnace.
+	var fill := OmniLight3D.new()
+	fill.position = Vector3(0.4, 1.3, 1.8)
+	fill.light_energy = 1.9
+	fill.omni_range = 5.0
+	fill.light_color = Color8(255, 236, 214)
+	fill.shadow_enabled = false
+	add_child(fill)
+
 	_skeleton = _model.find_child("Skeleton3D", true, false)
 	_anim = _model.find_child("AnimationPlayer", true, false)
 	_stowed = _model.find_child("body_stowed", true, false)

@@ -120,8 +120,8 @@ const FALL_BOOST := 0.85
 const CLIMB_MULT := 0.62
 const CLIMB_BOOST := 1.0
 const SHAFT_STEER := 4.2      ## cross-section movement, units/sec
-const SHAFT_LIMIT := TUN_HW * 0.62
-const PAN_MAX := TUN_HW * 0.52
+const SHAFT_LIMIT := 8.2   ## inside Shaft.WELL_R, so you fall through the hole
+const PAN_MAX := 5.0
 
 # ---- sentinels --------------------------------------------------------------
 ## The vision cone is both the mesh and the test, so these drive both.
