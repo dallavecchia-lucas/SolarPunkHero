@@ -17,10 +17,12 @@ number there, the HTML one is right.
 | ✅ | All four tunnel variants (SERVICE / FURNACE / CRYO / OVERGROWN) |
 | ✅ | Intersection: 5 exits, free-look aiming, lock, grapple-commit, 15 s timer, crash |
 | ✅ | HUD (distance, mode chip, countdown) — no score, by design |
-| ⬜ | CLIMB / FALL vertical shafts |
-| ⬜ | Balcony walking |
+| ✅ | CLIMB / FALL vertical shafts, with conduits and balcony levels |
+| ✅ | Character model, wings stowed in the hallway and deployed in the shafts |
+| ✅ | Skydive and grapple-ascent poses, authored as bone deltas |
+| ⬜ | Balcony walking (latching onto a plate mid-fall) |
 | ⬜ | Audio |
-| ⬜ | Art pass (the runner is a code-generated placeholder sprite) |
+| ⬜ | Grapple line / VFX |
 
 ## Layout
 
@@ -28,17 +30,53 @@ number there, the HTML one is right.
 godot/
   project.godot        320x180 viewport, GL Compatibility renderer, input map
   scenes/main.tscn     one node; everything else is built in code
+  assets/runner.glb    the fused character model (see below)
   scripts/
     tuning.gd          constants ported 1:1 from the HTML build
-    main.gd            phase machine: DIVE → APPROACH → HUB → COMMIT → CRASH
+    main.gd            phase machine + locomotion modes
     corridor.gd        the hallway — four quads and a scroll uniform
+    shaft.gd           the CLIMB / FALL tube, conduits and balconies
     hub.gd             the intersection cube and its five exits
-    player.gd          the runner (sprite generated from a pixel map)
+    runner.gd          the character: mesh swap, animation, shaft poses
     hud.gd             distance / mode chip / countdown
   shaders/
     corridor.gdshader  floor grid, wall lamps, ceiling strip
+    shaft.gdshader     conduits down the tube wall, structural rings
     doorway.gdshader   an exit seen from inside the cube
+  tools/               dev-only capture harnesses, excluded from exports
 ```
+
+## The character model
+
+`assets/runner.glb` is one model built from two Meshy exports — the same Mixamo
+rig modelled twice, once with the solar wings stowed and once deployed. Rather
+than ship both and swap scenes, `../tools/merge_runner.py` fuses them:
+
+```sh
+python3 tools/merge_runner.py stowed.glb wings.glb godot/assets/runner.glb --max-texture=512
+```
+
+It checks the two skeletons match joint-for-joint, then rebinds the wings mesh
+onto the stowed file's armature. The result is ONE skeleton driving two skinned
+meshes (`body_stowed`, `body_wings`), so switching between hallway and shaft is
+a visibility flip and the animations never need keeping in sync.
+
+`--max-texture` matters: the exports carry six 2048x2048 PNGs between them,
+which is 25 MB for a game that renders at 320x180. Downscaled to 512 the model
+is 6 MB and nothing on screen can tell.
+
+### Poses
+
+The model ships with locomotion clips (Running, Walking, ...) but nothing for
+the shafts, so `runner.gd` authors those as bone deltas over the rest pose:
+`POSE_SKYDIVE` (belly-to-earth, arched, wings out) and `POSE_ASCEND` (hauled up
+by the grapple with the back to the floor). Both get a slow flutter so the
+diver is never perfectly still, and both tilt off the travel axis — without
+that, a diver in a tube seen end-on just looks like someone standing up.
+
+Note the wings are skinned to the arms, so elbow angle opens and closes them:
+a literal 90-degree skydive tuck folds the wings shut, which is why the dive
+keeps a looser bend.
 
 Two things worth knowing before editing:
 
@@ -71,6 +109,6 @@ is single-threaded audio mixing, which matters once audio is actually ported; if
 glitches show up, turn threads back on and set the headers (or use itch.io's
 SharedArrayBuffer toggle).
 
-Output is ~44 MB, dominated by `index.wasm` (~11 MB over the wire with gzip).
+Output is ~50 MB, dominated by `index.wasm` (~11 MB over the wire with gzip).
 That is the real price of the port: the HTML build is 120 KB and runs from a
 double-click.

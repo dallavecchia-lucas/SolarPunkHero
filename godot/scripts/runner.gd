@@ -1,0 +1,127 @@
+class_name Runner
+extends Node3D
+## The player character: the fused Meshy model (assets/runner.glb).
+##
+## The two source exports were the same Mixamo rig with the solar wings stowed
+## and deployed, so tools/merge_runner.py fused them onto ONE armature. Here
+## that pays off: switching between hallway and shaft is a visibility flip on
+## two meshes that share a skeleton, with no second model to keep in sync.
+##
+## The shafts need poses the model does not ship — a skydive arch and a
+## grapple-hauled ascent — so those are authored here as bone deltas over the
+## rest pose rather than as animation clips.
+
+enum Pose { RUN, SKYDIVE, ASCEND }
+
+const AHEAD := 3.2       ## distance in front of the camera, along travel
+const MODEL_YAW := PI    ## glTF faces +Z, Godot faces -Z
+
+## Belly-to-earth skydive: arched back, arms out and bent up, knees bent.
+const POSE_SKYDIVE := {
+	"mixamorig_Hips": Vector3(-18, 0, 0),
+	"mixamorig_Spine": Vector3(-7, 0, 0),
+	"mixamorig_Spine1": Vector3(-7, 0, 0),
+	"mixamorig_Spine2": Vector3(-5, 0, 0),
+	"mixamorig_Neck": Vector3(-20, 0, 0),
+	"mixamorig_LeftShoulder": Vector3(0, 0, -12),
+	"mixamorig_RightShoulder": Vector3(0, 0, 12),
+	"mixamorig_LeftArm": Vector3(-28, 0, -26),
+	"mixamorig_RightArm": Vector3(-28, 0, 26),
+	"mixamorig_LeftForeArm": Vector3(-34, 0, 0),
+	"mixamorig_RightForeArm": Vector3(-34, 0, 0),
+	"mixamorig_LeftUpLeg": Vector3(18, 0, -14),
+	"mixamorig_RightUpLeg": Vector3(18, 0, 14),
+	"mixamorig_LeftLeg": Vector3(-55, 0, 0),
+	"mixamorig_RightLeg": Vector3(-55, 0, 0),
+}
+
+## Hauled upward by the grapple, back to the floor: one arm thrown toward the
+## line, the other trailing, legs loose — the pose in the concept art.
+const POSE_ASCEND := {
+	"mixamorig_Hips": Vector3(14, 0, 0),
+	"mixamorig_Spine": Vector3(6, 0, 0),
+	"mixamorig_Spine1": Vector3(6, 0, 0),
+	"mixamorig_Spine2": Vector3(4, 0, 0),
+	"mixamorig_Neck": Vector3(18, 0, 0),
+	"mixamorig_RightShoulder": Vector3(0, 0, 18),
+	"mixamorig_RightArm": Vector3(-20, 0, 52),
+	"mixamorig_RightForeArm": Vector3(-12, 0, 0),
+	"mixamorig_LeftShoulder": Vector3(0, 0, -8),
+	"mixamorig_LeftArm": Vector3(25, 0, -28),
+	"mixamorig_LeftForeArm": Vector3(-38, 0, 0),
+	"mixamorig_LeftUpLeg": Vector3(-46, 0, -12),
+	"mixamorig_RightUpLeg": Vector3(-22, 0, 10),
+	"mixamorig_LeftLeg": Vector3(72, 0, 0),
+	"mixamorig_RightLeg": Vector3(44, 0, 0),
+}
+
+## Tilt off the travel axis, degrees. Without it a diver aligned with a tube
+## read end-on just looks like someone standing up.
+const TILT := {Pose.RUN: 0.0, Pose.SKYDIVE: 16.0, Pose.ASCEND: -24.0}
+
+var pose: int = Pose.RUN
+var _skeleton: Skeleton3D
+var _anim: AnimationPlayer
+var _stowed: MeshInstance3D
+var _wings: MeshInstance3D
+var _model: Node3D
+var _t := 0.0
+
+
+func _ready() -> void:
+	var scn: PackedScene = load("res://assets/runner.glb")
+	_model = scn.instantiate()
+	_model.rotation.y = MODEL_YAW
+	add_child(_model)
+
+	_skeleton = _model.find_child("Skeleton3D", true, false)
+	_anim = _model.find_child("AnimationPlayer", true, false)
+	_stowed = _model.find_child("body_stowed", true, false)
+	_wings = _model.find_child("body_wings", true, false)
+	set_pose(Pose.RUN)
+
+
+func set_pose(next: int) -> void:
+	pose = next
+	var flying := pose != Pose.RUN
+	_stowed.visible = not flying
+	_wings.visible = flying
+	if flying:
+		_anim.stop()
+	elif _anim.current_animation != "Running":
+		_anim.play("Running")
+
+
+## Extra pitch to add to the camera-aligned rig rotation, in radians.
+func tilt() -> float:
+	return deg_to_rad(TILT[pose])
+
+
+func step(delta: float, speed: float) -> void:
+	_t += delta
+	if pose == Pose.RUN:
+		_anim.speed_scale = clampf(speed / Tuning.BASE_SPEED, 0.6, 2.2)
+		return
+	_apply_pose(POSE_SKYDIVE if pose == Pose.SKYDIVE else POSE_ASCEND)
+
+
+## Lay a pose table over the rest pose, with a slow flutter so the diver is
+## never perfectly still in the airstream.
+func _apply_pose(table: Dictionary) -> void:
+	for i in _skeleton.get_bone_count():
+		_skeleton.set_bone_pose_rotation(i, _skeleton.get_bone_rest(i).basis.get_rotation_quaternion())
+
+	var flutter := sin(_t * 2.6) * 2.5
+	var flutter2 := sin(_t * 1.9 + 1.0) * 3.0
+	for bone_name in table:
+		var idx := _skeleton.find_bone(bone_name)
+		if idx < 0:
+			continue
+		var e: Vector3 = table[bone_name]
+		if bone_name.ends_with("ForeArm"):
+			e += Vector3(flutter, 0, 0)
+		elif bone_name.ends_with("Leg"):
+			e += Vector3(flutter2, 0, 0)
+		var delta := Quaternion.from_euler(Vector3(deg_to_rad(e.x), deg_to_rad(e.y), deg_to_rad(e.z)))
+		var rest := _skeleton.get_bone_rest(idx).basis.get_rotation_quaternion()
+		_skeleton.set_bone_pose_rotation(idx, rest * delta)

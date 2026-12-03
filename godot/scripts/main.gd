@@ -1,42 +1,56 @@
 extends Node3D
-## Solar Punk Hero — Godot vertical slice.
+## Solar Punk Hero — Godot port.
 ##
-## Scope: empty hallway + one working intersection. The phase machine, speed
-## tuning and exit rules are ported from the canvas build at
-## ../SolarPunkHero.html, which stays the design reference. Still to come:
-## CLIMB / FALL shafts, balcony walking, audio.
+## Phase machine and tuning ported from the canvas build at
+## ../SolarPunkHero.html, which stays the design reference.
+##
+## Two axes of state, as in the original:
+##   phase — where you are in the run (hallway, entering a crossing, aiming, ...)
+##   mode  — how you are moving (flat hallway, climbing a shaft, falling one)
+## The hallway and the shaft are different worlds; the intersection is the
+## airlock between them, and it always re-frames to its own canonical heading
+## so the five exits stay in fixed screen directions.
 
 enum Phase { DIVE, APPROACH, HUB, COMMIT, CRASH }
+enum Mode { FLAT, CLIMB, FALL }
 
-const APPROACH_Z := 18.0      ## where the chamber first appears ahead
-const COMMIT_PUSH := 3.8      ## how far past the cube wall the grapple throws you
+const APPROACH_Z := 18.0
+const COMMIT_PUSH := 3.8
 const HUB_EYE_DRIFT := 0.66
 const CRASH_DUR := 1.15
+const MODE_KEYS := {Mode.FLAT: "flat", Mode.CLIMB: "climb", Mode.FALL: "fall"}
 
 var phase: int = Phase.DIVE
+var mode: int = Mode.FLAT
 var distance := 0.0
 var speed := Tuning.BASE_SPEED
 var variant := 0
 var next_gate := 0.0
 
-var player_x := 0.0
+var player_x := 0.0               ## hallway: position across the floor
 var camera_x := 0.0
+var cross := Vector2.ZERO         ## shaft: position in the tube's cross-section
+var cam_cross := Vector2.ZERO
 var boost_t := 0.0
 var boost_cd := 0.0
 var grid_boost := 0.0
 
 var approach_z := 0.0
 var hub_timer := 0.0
+var entry_t := 0.0
+var entry_rot := Vector3.ZERO
 var yaw := 0.0
 var pitch := 0.0
 var commit_t := 0.0
+var commit_from := Vector3.ZERO
 var chosen_exit := 0
 var crash_t := 0.0
 var shake := 0.0
 
 var _camera: Camera3D
 var _corridor: Corridor
-var _player: Player
+var _shaft: Shaft
+var _runner: Runner
 var _hub: Hub
 var _hud: Hud
 var _env: Environment
@@ -56,19 +70,31 @@ func _ready() -> void:
 	we.environment = _env
 	add_child(we)
 
+	# the model is lit, unlike the shader-painted world, so give it one key light
+	var key := DirectionalLight3D.new()
+	key.rotation_degrees = Vector3(-32, 18, 0)
+	key.light_energy = 2.2
+	add_child(key)
+	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	_env.ambient_light_color = Color8(140, 150, 170)
+	_env.ambient_light_energy = 0.95
+
 	_camera = Camera3D.new()
 	_camera.fov = 70.0
 	_camera.near = 0.05
 	_camera.far = 200.0
-	_camera.position = Vector3(0, Tuning.CAM_Y, 0)
 	add_child(_camera)
 
 	_corridor = Corridor.new()
 	add_child(_corridor)
 
-	_player = Player.new()
-	_player.position = Vector3(0, 0, -Player.AHEAD)
-	add_child(_player)
+	_shaft = Shaft.new()
+	_shaft.position = Vector3(0, Tuning.CAM_Y, 0)
+	_shaft.visible = false
+	add_child(_shaft)
+
+	_runner = Runner.new()
+	add_child(_runner)
 
 	_hub = Hub.new()
 	_hub.visible = false
@@ -79,14 +105,53 @@ func _ready() -> void:
 
 	_apply_variant(0)
 	next_gate = randf_range(Tuning.GATE_FIRST_MIN, Tuning.GATE_FIRST_MAX)
+	_place_world()
 
 
 func _apply_variant(index: int) -> void:
 	variant = index % Tuning.VARIANTS.size()
 	_corridor.set_variant(variant)
+	_shaft.set_variant(variant)
 	var v: Dictionary = Tuning.VARIANTS[variant]
 	_env.background_color = v["dark"]
 	_env.fog_light_color = v["dark"]
+
+
+# ---- orientation ------------------------------------------------------------
+## Which way the world streams past, in world space.
+func travel_dir() -> Vector3:
+	match mode:
+		Mode.CLIMB:
+			return Vector3.UP
+		Mode.FALL:
+			return Vector3.DOWN
+		_:
+			return Vector3.FORWARD
+
+
+## The camera's resting heading for the current mode: level down the hallway,
+## craned up the shaft you are climbing, down the one you are falling.
+func mode_rotation() -> Vector3:
+	match mode:
+		Mode.CLIMB:
+			return Vector3(PI * 0.5, 0, 0)
+		Mode.FALL:
+			return Vector3(-PI * 0.5, 0, 0)
+		_:
+			return Vector3.ZERO
+
+
+func _place_world() -> void:
+	var flat := mode == Mode.FLAT
+	_corridor.visible = flat
+	_shaft.visible = not flat
+	# a shaft is read end-on, so it needs the fog to close in sooner than the
+	# hallway does or the whole tube stays legible to the vanishing point
+	_env.fog_depth_end = 55.0 if flat else 38.0
+	if flat:
+		_runner.set_pose(Runner.Pose.RUN)
+	else:
+		_runner.set_pose(Runner.Pose.ASCEND if mode == Mode.CLIMB else Runner.Pose.SKYDIVE)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -119,34 +184,37 @@ func _process(delta: float) -> void:
 	_update_hud()
 
 
-# ---- running the hallway ----------------------------------------------------
+# ---- travelling -------------------------------------------------------------
+func _target_speed(boosting: bool, gliding: bool) -> float:
+	match mode:
+		Mode.FALL:
+			return Tuning.BASE_SPEED * (Tuning.FALL_BOOST if boosting else Tuning.FALL_MULT)
+		Mode.CLIMB:
+			return Tuning.BASE_SPEED * (Tuning.CLIMB_BOOST if boosting else Tuning.CLIMB_MULT)
+		_:
+			if boosting:
+				return Tuning.BASE_SPEED * Tuning.BOOST_MULT
+			return Tuning.BASE_SPEED * (Tuning.GLIDE_MULT if gliding else 1.0)
+
+
 func _run(delta: float) -> void:
 	boost_t = maxf(0.0, boost_t - delta)
 	boost_cd = maxf(0.0, boost_cd - delta)
-	var gliding := Input.is_action_pressed("glide")
+	var gliding := Input.is_action_pressed("glide") and mode == Mode.FLAT
 	var boosting := boost_t > 0.0
 
-	var target := Tuning.BASE_SPEED
-	if boosting:
-		target *= Tuning.BOOST_MULT
-	elif gliding:
-		target *= Tuning.GLIDE_MULT
-	speed = lerpf(speed, target, clampf(delta * 3.0, 0.0, 1.0))
+	speed = lerpf(speed, _target_speed(boosting, gliding), clampf(delta * 3.0, 0.0, 1.0))
 	grid_boost = lerpf(grid_boost, 1.0 if boosting else 0.0, clampf(delta * 6.0, 0.0, 1.0))
-
-	var steer := Input.get_axis("steer_left", "steer_right")
-	player_x = clampf(player_x + steer * Tuning.STEER_SPEED * delta,
-		-Tuning.STEER_LIMIT, Tuning.STEER_LIMIT)
-	camera_x = lerpf(camera_x, player_x, clampf(delta * 6.0, 0.0, 1.0))
 
 	var advanced := speed * delta
 	distance += advanced
-	_corridor.advance(advanced, grid_boost)
-	_player.step(delta, steer, speed, gliding)
-	_player.position.x = player_x
 
-	_camera.position = Vector3(camera_x, Tuning.CAM_Y, 0) + _shake_offset()
-	_camera.rotation = Vector3(0, 0, -(player_x - camera_x) * 0.08)
+	if mode == Mode.FLAT:
+		_run_flat(delta, advanced)
+	else:
+		_run_shaft(delta, advanced)
+
+	_runner.step(delta, speed)
 	_camera.fov = lerpf(_camera.fov, 82.0 if boosting else 70.0, clampf(delta * 6.0, 0.0, 1.0))
 
 	if phase == Phase.DIVE and distance >= next_gate:
@@ -156,9 +224,48 @@ func _run(delta: float) -> void:
 		_hub.visible = true
 	elif phase == Phase.APPROACH:
 		approach_z -= advanced
-		_hub.position = Vector3(0, Tuning.CAM_Y, -approach_z)
+		_hub.position = Vector3(0, Tuning.CAM_Y, 0) + travel_dir() * approach_z
 		if approach_z <= 0.0:
 			_enter_hub()
+
+
+func _run_flat(delta: float, advanced: float) -> void:
+	var steer := Input.get_axis("steer_left", "steer_right")
+	player_x = clampf(player_x + steer * Tuning.STEER_SPEED * delta,
+		-Tuning.STEER_LIMIT, Tuning.STEER_LIMIT)
+	camera_x = lerpf(camera_x, player_x, clampf(delta * 6.0, 0.0, 1.0))
+
+	_corridor.advance(advanced, grid_boost)
+
+	_camera.position = Vector3(camera_x, Tuning.CAM_Y, 0) + _shake_offset()
+	_camera.rotation = Vector3(0, 0, -(player_x - camera_x) * 0.08)
+	_runner.position = Vector3(player_x, 0, -Runner.AHEAD)
+	_runner.rotation = Vector3.ZERO
+
+
+## In a shaft you move freely across the circular cross-section, and the camera
+## only partly follows — the tube edge must never leave frame.
+func _run_shaft(delta: float, advanced: float) -> void:
+	var move := Vector2(
+		Input.get_axis("steer_left", "steer_right"),
+		Input.get_axis("look_up", "look_down")
+	)
+	if move.length() > 1.0:
+		move = move.normalized()
+	cross += move * Tuning.SHAFT_STEER * delta
+	if cross.length() > Tuning.SHAFT_LIMIT:
+		cross = cross.normalized() * Tuning.SHAFT_LIMIT
+	cam_cross = cam_cross.lerp(cross * 0.6, clampf(delta * 4.0, 0.0, 1.0)).limit_length(Tuning.PAN_MAX)
+
+	_shaft.advance(advanced, 1.0 if mode == Mode.CLIMB else -1.0)
+
+	var base := Vector3(cam_cross.x, Tuning.CAM_Y, cam_cross.y)
+	_camera.position = base + _shake_offset()
+	_camera.rotation = mode_rotation()
+	# the runner rides ahead along the travel axis, held in the camera's frame
+	# so the pose reads the same way up on screen as it does in the world
+	_runner.position = Vector3(cross.x, Tuning.CAM_Y, cross.y) + travel_dir() * Runner.AHEAD
+	_runner.rotation = mode_rotation() + Vector3(_runner.tilt(), 0, 0)
 
 
 func _try_boost() -> void:
@@ -173,46 +280,53 @@ func _shake_offset() -> Vector3:
 	if shake <= 0.01:
 		return Vector3.ZERO
 	var s := shake * 0.012
-	return Vector3(randf_range(-s, s), randf_range(-s, s), 0)
+	return Vector3(randf_range(-s, s), randf_range(-s, s), randf_range(-s, s))
 
 
 # ---- the intersection -------------------------------------------------------
 func _enter_hub() -> void:
 	phase = Phase.HUB
 	hub_timer = Tuning.HUB_TIMER
+	entry_t = 0.0
+	entry_rot = _camera.rotation
 	yaw = 0.0
 	pitch = 0.0
 	player_x = 0.0
 	camera_x = 0.0
+	cross = Vector2.ZERO
+	cam_cross = Vector2.ZERO
 	_hub.position = Vector3(0, Tuning.CAM_Y, 0)
-	_player.visible = false
-	# the chamber replaces the tunnel outright, as it does in the canvas build
+	_runner.visible = false
+	# the chamber replaces the tube outright, as it does in the canvas build
 	_corridor.visible = false
+	_shaft.visible = false
 
 
 func _look_dir() -> Vector3:
-	return Vector3(
-		-sin(yaw) * cos(pitch),
-		sin(pitch),
-		-cos(yaw) * cos(pitch)
-	)
+	return Vector3(-sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch))
 
 
 func _update_hub(delta: float) -> void:
-	var rs := Tuning.HUB_LOOK_SPEED * delta
+	# ease out of whatever heading you arrived on: the cube always re-frames so
+	# the entry tube is behind you and the five exits sit in fixed directions
+	entry_t = minf(entry_t + delta, Tuning.HUB_ENTRY_DUR)
+	var entry_k := 1.0 - pow(1.0 - entry_t / Tuning.HUB_ENTRY_DUR, 3.0)
+
+	var rs := Tuning.HUB_LOOK_SPEED * delta * entry_k
 	yaw -= Input.get_axis("steer_left", "steer_right") * rs
 	pitch = clampf(pitch + Input.get_axis("look_down", "look_up") * rs, -PI * 0.5, PI * 0.5)
 
 	var look := _look_dir()
 	_hub.aim(look)
 
-	_camera.position = Vector3(0, Tuning.CAM_Y, 0) + look * HUB_EYE_DRIFT + _shake_offset()
-	_camera.rotation = Vector3(pitch, yaw, 0)
+	_camera.position = Vector3(0, Tuning.CAM_Y, 0) + look * HUB_EYE_DRIFT * entry_k + _shake_offset()
+	_camera.rotation = entry_rot.lerp(Vector3(pitch, yaw, 0), entry_k)
 	_camera.fov = lerpf(_camera.fov, 80.0, clampf(delta * 5.0, 0.0, 1.0))
 
-	hub_timer -= delta
-	if hub_timer <= 0.0:
-		_start_crash()
+	if entry_k >= 1.0:
+		hub_timer -= delta
+		if hub_timer <= 0.0:
+			_start_crash()
 
 
 func _try_commit() -> void:
@@ -221,9 +335,13 @@ func _try_commit() -> void:
 	phase = Phase.COMMIT
 	chosen_exit = _hub.locked
 	commit_t = 0.0
+	commit_from = _camera.rotation
 	# the world BECOMES the chosen tube right now, so the launch lands on the
 	# corridor it previewed (same handoff as the canvas build)
 	_apply_variant(_hub.exit_variants[chosen_exit])
+	var key: String = Tuning.EXITS[chosen_exit]["key"]
+	var next: String = Tuning.EXIT_TYPES[MODE_KEYS[mode]][key]
+	mode = {"flat": Mode.FLAT, "climb": Mode.CLIMB, "fall": Mode.FALL}[next]
 
 
 func _update_commit(delta: float) -> void:
@@ -234,7 +352,19 @@ func _update_commit(delta: float) -> void:
 	var dir: Vector3 = Tuning.EXITS[chosen_exit]["dir"]
 	var off := eased * (Tuning.GATE_CHAMBER_R + COMMIT_PUSH)
 	_camera.position = Vector3(0, Tuning.CAM_Y, 0) + dir * off
-	_camera.rotation = Vector3(lerpf(pitch, 0.0, eased), lerpf(yaw, 0.0, eased), 0)
+	# swing from the aim heading to however the next tube is framed
+	_camera.rotation = commit_from.lerp(mode_rotation(), eased)
+
+	# Hand the view over to the destination tube partway through the launch —
+	# still inside the chamber, so the swap is hidden by the surge rather than
+	# flying through a black gap between the two worlds.
+	if eased >= 0.4 and _hub.visible:
+		_hub.visible = false
+		_runner.visible = true
+		_place_world()
+	if not _hub.visible:
+		_runner.position = _camera.position + dir * Runner.AHEAD
+		_runner.rotation = mode_rotation() + Vector3(_runner.tilt(), 0, 0)
 
 	if t >= 1.0:
 		_finish_commit()
@@ -243,11 +373,12 @@ func _update_commit(delta: float) -> void:
 func _finish_commit() -> void:
 	phase = Phase.DIVE
 	_hub.visible = false
-	_player.visible = true
-	_corridor.visible = true
+	_runner.visible = true
 	_camera.position = Vector3(0, Tuning.CAM_Y, 0)
-	_camera.rotation = Vector3.ZERO
+	_camera.rotation = mode_rotation()
+	speed = _target_speed(false, false)
 	next_gate = distance + randf_range(Tuning.GATE_NEXT_MIN, Tuning.GATE_NEXT_MAX)
+	_place_world()
 
 
 # ---- failure ----------------------------------------------------------------
@@ -266,9 +397,12 @@ func _update_crash(delta: float) -> void:
 
 func _restart() -> void:
 	distance = 0.0
+	mode = Mode.FLAT
 	speed = Tuning.BASE_SPEED
 	player_x = 0.0
 	camera_x = 0.0
+	cross = Vector2.ZERO
+	cam_cross = Vector2.ZERO
 	boost_t = 0.0
 	boost_cd = 0.0
 	next_gate = randf_range(Tuning.GATE_FIRST_MIN, Tuning.GATE_FIRST_MAX)
@@ -277,17 +411,22 @@ func _restart() -> void:
 
 
 func _update_hud() -> void:
-	var mode := "BASE"
+	var mode_name := "BASE"
+	match mode:
+		Mode.CLIMB:
+			mode_name = "CLIMB"
+		Mode.FALL:
+			mode_name = "FALL"
 	match phase:
 		Phase.HUB:
-			mode = "HUB"
+			mode_name = "HUB"
 		Phase.COMMIT:
-			mode = "GRAPPLE"
+			mode_name = "GRAPPLE"
 		Phase.CRASH:
-			mode = "CRASH"
+			mode_name = "CRASH"
 		_:
-			if boost_t > 0.0:
-				mode = "BOOST"
-			elif Input.is_action_pressed("glide"):
-				mode = "GLIDE"
-	_hud.update(distance, mode, Tuning.VARIANTS[variant]["name"], hub_timer, _hub.locked_label())
+			if boost_t > 0.0 and mode == Mode.FLAT:
+				mode_name = "BOOST"
+			elif Input.is_action_pressed("glide") and mode == Mode.FLAT:
+				mode_name = "GLIDE"
+	_hud.update(distance, mode_name, Tuning.VARIANTS[variant]["name"], hub_timer, _hub.locked_label())

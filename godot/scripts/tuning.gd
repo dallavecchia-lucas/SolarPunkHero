@@ -95,10 +95,29 @@ const EXITS := [
 	{"key": "right", "dir": Vector3(1, 0, 0), "label": "RIGHT"},
 ]
 
+## Which tube TYPE each exit leads into, keyed by the locomotion mode you
+## arrived in — ported from EXIT_TYPES in the canvas build.
+const EXIT_TYPES := {
+	"flat": {"fwd": "flat", "up": "climb", "down": "fall", "left": "flat", "right": "flat"},
+	"fall": {"fwd": "fall", "up": "climb", "down": "flat", "left": "flat", "right": "flat"},
+	"climb": {"fwd": "climb", "up": "fall", "down": "flat", "left": "flat", "right": "flat"},
+}
+
+# ---- shaft (vertical CLIMB / FALL tube) -------------------------------------
+const FALL_MULT := 0.36       ## a fall is a gentle drift, not a plummet
+const FALL_BOOST := 0.85
+const CLIMB_MULT := 0.62
+const CLIMB_BOOST := 1.0
+const SHAFT_STEER := 4.2      ## cross-section movement, units/sec
+const SHAFT_LIMIT := TUN_HW * 0.62
+const PAN_MAX := TUN_HW * 0.52
+
 const MODE_COL := {
 	"BASE": Color8(255, 210, 74),
 	"GLIDE": Color8(111, 211, 232),
 	"BOOST": Color8(140, 240, 122),
+	"CLIMB": Color8(111, 211, 232),
+	"FALL": Color8(196, 120, 255),
 	"HUB": Color8(196, 140, 255),
 	"GRAPPLE": Color8(255, 255, 255),
 	"CRASH": Color8(255, 90, 70),
