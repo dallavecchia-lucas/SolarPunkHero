@@ -33,6 +33,7 @@ godot/
   project.godot        320x180 viewport, GL Compatibility renderer, input map
   scenes/main.tscn     one node; everything else is built in code
   assets/runner.glb    the fused character model (see below)
+  assets/textures/     Poly Haven surfaces (CC0) — see its CREDITS.md
   assets/sentinel.glb  the enemy unit
   assets/gun.glb       its rifle, converted from the supplied .blend
   scripts/
@@ -138,6 +139,15 @@ Scale changes that followed from it: the runner moves at 13 m/s (the bays
 crawl past at 9.2), steering is limited to the painted aisle rather than the
 full width, the intersection chamber grew to 17 m half-extent so the hall's
 cross-section fits through a doorway, and the shafts widened to match.
+
+Surfaces are Poly Haven textures (CC0), fetched and downscaled by
+`../tools/fetch_polyhaven.py` — concrete on the deck, factory plate on the
+walls, rusted steel on the structure, container sides on the crates,
+corrugated iron in the shafts. They are pulled at 1k and resampled to 512:
+tiled over metres of surface at a 320x180 render, nothing past that is
+visible, and the whole set is 324 KB. The shell shader is unshaded, so it
+takes diffuse only; the bay materials are lit and use normal and roughness
+too, mapped triplanar because the generated box geometry has no real UVs.
 
 Lighting is deliberately dim and warm: the key light is weak and steep, and
 the hall is lit by its own strip lamps and the roof glazing, with depth fog

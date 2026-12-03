@@ -82,6 +82,8 @@ func _add_quad(shader: Shader, kind: int, verts: Array, uvs: Array) -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = shader
 	mat.set_shader_parameter("kind", kind)
+	mat.set_shader_parameter("deck_tex", load("res://assets/textures/brushed_concrete_diff.jpg"))
+	mat.set_shader_parameter("wall_tex", load("res://assets/textures/factory_wall_diff.jpg"))
 	mat.set_shader_parameter("tun_hw", Tuning.TUN_HW)
 	mat.set_shader_parameter("aisle", Tuning.AISLE)
 	mat.set_shader_parameter("rung_gap", Tuning.RUNG_GAP)
@@ -99,14 +101,29 @@ func _add_quad(shader: Shader, kind: int, verts: Array, uvs: Array) -> void:
 func _build_materials() -> void:
 	# lit, unlike the shader-painted shell: the key light is what gives beams
 	# and gallery slabs their edges, and edges are what sell the scale
+	# Triplanar, because the bay boxes are generated with crude UVs — mapping
+	# them properly would mean authoring UVs for geometry that is only ever
+	# seen from thirty metres away. Local, not world, so the texture does not
+	# swim across a bay as it streams past.
 	_struct_mat = StandardMaterial3D.new()
 	_struct_mat.roughness = 0.92
 	_struct_mat.metallic = 0.1
+	_struct_mat.albedo_texture = load("res://assets/textures/rusty_metal_diff.jpg")
+	_struct_mat.normal_enabled = true
+	_struct_mat.normal_texture = load("res://assets/textures/rusty_metal_nor.jpg")
+	_struct_mat.roughness_texture = load("res://assets/textures/rusty_metal_rough.jpg")
+	_struct_mat.uv1_triplanar = true
+	_struct_mat.uv1_scale = Vector3(0.45, 0.45, 0.45)
 
 	# crates and containers read as separate objects, so they get their own
 	# darker, flatter material rather than looking like cast structure
 	_clutter_mat = StandardMaterial3D.new()
 	_clutter_mat.roughness = 1.0
+	_clutter_mat.albedo_texture = load("res://assets/textures/container_side_diff.jpg")
+	_clutter_mat.normal_enabled = true
+	_clutter_mat.normal_texture = load("res://assets/textures/container_side_nor.jpg")
+	_clutter_mat.uv1_triplanar = true
+	_clutter_mat.uv1_scale = Vector3(0.4, 0.4, 0.4)
 
 	_glow_mat = StandardMaterial3D.new()
 	_glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -289,8 +306,8 @@ func set_variant(index: int) -> void:
 		# surfaces were added floor, ceiling, wall, wall
 		mat.set_shader_parameter("bright", [b.x, b.z, b.y, b.y][i])
 
-	_struct_mat.albedo_color = v["wall"] * 0.66
-	_clutter_mat.albedo_color = v["wall"] * 0.5
+	_struct_mat.albedo_color = v["wall"] * 0.95
+	_clutter_mat.albedo_color = v["wall"] * 0.75
 	_glow_mat.albedo_color = v["lamp"]
 	_shaft_mat.set_shader_parameter("tint", v["strip"])
 

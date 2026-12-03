@@ -157,6 +157,11 @@ func _place_world() -> void:
 	_patrol.visible = flat
 	if flat:
 		_patrol.reset()
+	else:
+		# nothing is watching in a shaft, so the meter must not sit there part
+		# full — Patrol only decays while it is being stepped
+		_patrol.detection = 0.0
+		_patrol.spotted = false
 	# a shaft is read end-on, so it needs the fog to close in sooner than the
 	# hallway does or the whole tube stays legible to the vanishing point
 	_env.fog_depth_end = 72.0 if flat else 45.0

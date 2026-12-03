@@ -27,6 +27,14 @@ uniform float rung_gap = 2.5;
 uniform float bay_len = 12.0;
 uniform float grid_boost = 0.0;
 
+// Poly Haven (CC0), tiled in metres. The shell is unshaded, so only the
+// diffuse is any use here — it carries grain and colour variation that no
+// amount of value noise was going to fake.
+uniform sampler2D deck_tex : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D wall_tex : source_color, filter_linear_mipmap, repeat_enable;
+uniform float deck_tile = 3.5;    // metres per tile
+uniform float wall_tile = 6.0;
+
 float line_mask(float x, float w) {
 	float e = fwidth(x);
 	return 1.0 - smoothstep(w * 0.5, w * 0.5 + e, abs(x));
@@ -55,9 +63,11 @@ void fragment() {
 	vec3 glow = vec3(0.0);
 
 	if (kind == 0) {
-		// ---- deck: steel plate, painted aisle, and a rail road off to one side
-		float grime = noise(p * 0.22) * 0.35 + noise(p * 0.9) * 0.12;
-		col *= 0.78 + grime;
+		// ---- deck: concrete, painted aisle, and a rail road off to one side
+		vec3 grain = texture(deck_tex, p / deck_tile).rgb;
+		col *= grain * 1.9;
+		// large-scale blotching, so the tiling does not read as a repeat
+		col *= 0.8 + noise(p * 0.07) * 0.45;
 
 		// plate seams
 		float seams = max(line_mask(repeat_dist(p.y, rung_gap), 0.05),
@@ -80,10 +90,11 @@ void fragment() {
 		float wet = smoothstep(0.62, 0.95, noise(p * 0.16));
 		col = mix(col, col * 0.55 + vec3(0.05, 0.06, 0.08), wet * 0.7);
 	} else if (kind == 1) {
-		// ---- wall: tall plate courses and vertical ribs, mostly in shadow
+		// ---- wall: factory plate, courses and ribs, mostly in shadow
+		vec3 plate = texture(wall_tex, vec2(p.y, p.x) / wall_tile).rgb;
 		float course = line_mask(repeat_dist(p.x, 3.0), 0.06);
 		float rib = line_mask(repeat_dist(p.y, bay_len * 0.5), 0.12);
-		col *= 0.7 + noise(p * 0.3) * 0.4;
+		col *= plate * 2.0;
 		col *= 1.0 - course * 0.3;
 		col = mix(col, col * 1.25, rib * 0.5);
 		// the wall darkens toward the roof, where no light reaches

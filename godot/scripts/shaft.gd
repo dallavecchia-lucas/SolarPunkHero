@@ -39,6 +39,9 @@ func _build_wall() -> void:
 	_wall_mat = ShaderMaterial.new()
 	_wall_mat.shader = load("res://shaders/shaft.gdshader")
 	_wall_mat.set_shader_parameter("v_scale", HEIGHT)
+	_wall_mat.set_shader_parameter("wall_tex",
+		load("res://assets/textures/corrugated_iron_02_diff.jpg"))
+	_wall_mat.set_shader_parameter("circumference", TAU * TUN_R)
 	_wall_mat.set_shader_parameter("ring_gap", BALCONY_GAP)
 
 	var mi := MeshInstance3D.new()

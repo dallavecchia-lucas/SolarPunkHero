@@ -15,6 +15,10 @@ uniform vec4 sig_color : source_color = vec4(1.0, 0.82, 0.29, 1.0);
 uniform float bright = 0.40;
 uniform float scroll = 0.0;
 uniform float ring_gap = 6.5;     // structural ring every balcony level
+uniform sampler2D wall_tex : source_color, filter_linear_mipmap, repeat_enable;
+uniform float wall_tile = 5.0;
+uniform float circumference = 88.0;
+
 uniform float v_scale = 140.0;   // mesh height, so UV.y becomes metres
 
 // Conduits, as angle fractions: warm supply lines and cool data/coolant runs,
@@ -33,6 +37,8 @@ void fragment() {
 	float u = UV.x;
 	float v = UV.y * v_scale + scroll;
 	vec3 col = base_color.rgb * bright;
+	// corrugated plate, wrapped around the tube (Poly Haven, CC0)
+	col *= texture(wall_tex, vec2(u * circumference, v) / wall_tile).rgb * 2.0;
 
 	// longitudinal conduits
 	for (int i = 0; i < PIPE_COUNT; i++) {
