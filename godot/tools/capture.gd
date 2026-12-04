@@ -1,10 +1,6 @@
 extends Node
-## Dev harness: drive the game through specific states and dump frames.
-##
-## Not part of the game — excluded from exports. Run it with:
-##   godot --path godot res://tools/capture.tscn
-## Frames land in OUT_DIR as 320x180 PNGs (one per rendered frame while
-## recording), which the shell pipeline upscales with nearest-neighbour.
+## Dev harness: showcase a whole crossing — run, fly in, choose, fly out, run.
+## godot --path godot --fixed-fps 30 res://tools/capture.tscn
 
 const OUT_DIR := "/tmp/claude-0/cap"
 
@@ -17,52 +13,40 @@ func _ready() -> void:
 	DirAccess.make_dir_recursive_absolute(OUT_DIR)
 	main = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
-	await _settle(120)
+	await _wait(40)
 
-	# --- hallway ---------------------------------------------------------
-	await _wait(60)
-	_shot("hallway")
-
-	# --- hallway -> CLIMB, recorded ---------------------------------------
-	await _to_hub()
-	_shot("hub")
-	await _record("tunnel_to_climb", 1)   # exit index 1 = UP
-	_shot("climb")
-	await _wait(150)
-	_shot("climb_settled")
-
-	# --- back to the hallway, then -> FALL --------------------------------
-	main.mode = main.Mode.FLAT
-	main._finish_commit()
-	await _wait(90)
-	await _to_hub()
-	await _record("tunnel_to_fall", 2)    # exit index 2 = DOWN
-	_shot("fall")
-	await _wait(150)
-	_shot("fall_settled")
-
+	await _crossing("hall_to_hall", 2)     # WEST: a side doorway
+	await _crossing("hall_to_fall", 5)     # DOWN: into the well
+	await _crossing("shaft_to_hall", -1)   # back out of the shaft, any hall
 	get_tree().quit()
 
 
-## Run the game up to the next intersection and let the entry glide finish.
-func _to_hub() -> void:
-	main.distance = main.next_gate - 2.0
-	while main.phase != main.Phase.HUB:
+## Run up to a crossing, aim at `face`, fire, and keep filming into the exit.
+func _crossing(name: String, face: int) -> void:
+	main.next_gate = main.distance + 30.0
+	while main.phase != main.Phase.APPROACH:
 		await get_tree().process_frame
-	await _wait(70)
-
-
-## Aim at `exit_index`, fire the grapple, and record the whole transition.
-func _record(name: String, exit_index: int) -> void:
-	var dir: Vector3 = Tuning.EXITS[exit_index]["dir"]
-	main.pitch = asin(dir.y)
-	main.yaw = 0.0
-	await _wait(20)                      # a beat on the locked exit
 	_recording = name
 	_frame = 0
-	await _wait(25)
+	while main.phase != main.Phase.HUB:
+		await get_tree().process_frame
+	_shot("%s_arrive" % name)
+	await _wait(45)
+
+	var target := face
+	if target < 0:
+		for i in Hub.FACES.size():
+			if i != main._hub.entry_face and absf((Hub.FACES[i]["dir"] as Vector3).y) < 0.5:
+				target = i
+				break
+	var dir: Vector3 = Hub.FACES[target]["dir"]
+	main.yaw = atan2(-dir.x, -dir.z)
+	main.pitch = asin(clampf(dir.y, -1.0, 1.0))
+	await _wait(30)
+	_shot("%s_aimed" % name)
 	main._try_commit()
-	await _wait(150)                     # through the grapple and into the tube
+	await _wait(200)
+	_shot("%s_out" % name)
 	_recording = ""
 
 
@@ -77,12 +61,7 @@ func _shot(name: String) -> void:
 
 
 func _grab(path: String) -> void:
-	var img := get_viewport().get_texture().get_image()
-	img.save_png(path)
-
-
-func _settle(n: int) -> void:
-	await _wait(n)
+	get_viewport().get_texture().get_image().save_png(path)
 
 
 func _wait(n: int) -> void:

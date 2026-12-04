@@ -22,6 +22,9 @@ const BEHIND := 10.0
 const BAYS := 13
 
 var _shell: Array[ShaderMaterial] = []
+var _shell_meshes: Array[MeshInstance3D] = []
+var _shell_root: Node3D
+var _clamped := false
 var _bays: Array[Node3D] = []
 var _mats := {}
 var _glow_mat: StandardMaterial3D
@@ -32,6 +35,8 @@ var _span := 0.0
 
 func _ready() -> void:
 	_span = BAYS * Tuning.BAY_LEN
+	_shell_root = Node3D.new()
+	add_child(_shell_root)
 	_build_shell()
 	_build_materials()
 	_build_bays()
@@ -41,43 +46,46 @@ func _ready() -> void:
 # ---- the shell --------------------------------------------------------------
 func _build_shell() -> void:
 	var shader: Shader = load("res://shaders/corridor.gdshader")
+	for kind in [0, 2, 1, 1]:
+		_add_quad(shader, kind)
+	_shape_shell(BEHIND, -LENGTH)
+
+
+## Rebuild the four shell quads to span [far, near] in the shell's own space.
+## Cheap — eight triangles — and it is what lets a hall stop dead at the wall
+## of an intersection instead of running straight through it.
+func _shape_shell(near_z: float, far_z: float) -> void:
 	var ceiling := Tuning.CAM_Y + Tuning.TUN_CEIL
 	var hw := Tuning.TUN_HW
-
-	_add_quad(shader, 0, [
-		Vector3(-hw, 0, BEHIND), Vector3(hw, 0, BEHIND),
-		Vector3(hw, 0, -LENGTH), Vector3(-hw, 0, -LENGTH),
-	], [
-		Vector2(-hw, -BEHIND), Vector2(hw, -BEHIND),
-		Vector2(hw, LENGTH), Vector2(-hw, LENGTH),
-	])
-
-	_add_quad(shader, 2, [
-		Vector3(-hw, ceiling, BEHIND), Vector3(hw, ceiling, BEHIND),
-		Vector3(hw, ceiling, -LENGTH), Vector3(-hw, ceiling, -LENGTH),
-	], [
-		Vector2(-hw, -BEHIND), Vector2(hw, -BEHIND),
-		Vector2(hw, LENGTH), Vector2(-hw, LENGTH),
-	])
-
+	var shapes := [
+		[[Vector3(-hw, 0, near_z), Vector3(hw, 0, near_z),
+			Vector3(hw, 0, far_z), Vector3(-hw, 0, far_z)],
+		[Vector2(-hw, -near_z), Vector2(hw, -near_z),
+			Vector2(hw, -far_z), Vector2(-hw, -far_z)]],
+		[[Vector3(-hw, ceiling, near_z), Vector3(hw, ceiling, near_z),
+			Vector3(hw, ceiling, far_z), Vector3(-hw, ceiling, far_z)],
+		[Vector2(-hw, -near_z), Vector2(hw, -near_z),
+			Vector2(hw, -far_z), Vector2(-hw, -far_z)]],
+	]
 	for side in [-1.0, 1.0]:
-		_add_quad(shader, 1, [
-			Vector3(side * hw, 0, BEHIND), Vector3(side * hw, ceiling, BEHIND),
-			Vector3(side * hw, ceiling, -LENGTH), Vector3(side * hw, 0, -LENGTH),
-		], [
-			Vector2(0, -BEHIND), Vector2(ceiling, -BEHIND),
-			Vector2(ceiling, LENGTH), Vector2(0, LENGTH),
-		])
+		shapes.append([[Vector3(side * hw, 0, near_z), Vector3(side * hw, ceiling, near_z),
+			Vector3(side * hw, ceiling, far_z), Vector3(side * hw, 0, far_z)],
+			[Vector2(0, -near_z), Vector2(ceiling, -near_z),
+			Vector2(ceiling, -far_z), Vector2(0, -far_z)]])
+
+	for i in _shell_meshes.size():
+		var verts: Array = shapes[i][0]
+		var uvs: Array = shapes[i][1]
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for k in [0, 1, 2, 0, 2, 3]:
+			st.set_uv(uvs[k])
+			st.add_vertex(verts[k])
+		st.generate_normals()
+		_shell_meshes[i].mesh = st.commit()
 
 
-func _add_quad(shader: Shader, kind: int, verts: Array, uvs: Array) -> void:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i in [0, 1, 2, 0, 2, 3]:
-		st.set_uv(uvs[i])
-		st.add_vertex(verts[i])
-	st.generate_normals()
-
+func _add_quad(shader: Shader, kind: int) -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = shader
 	mat.set_shader_parameter("kind", kind)
@@ -89,11 +97,11 @@ func _add_quad(shader: Shader, kind: int, verts: Array, uvs: Array) -> void:
 	mat.set_shader_parameter("bay_len", Tuning.BAY_LEN)
 
 	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
 	mi.material_override = mat
 	mi.extra_cull_margin = LENGTH
-	add_child(mi)
+	_shell_root.add_child(mi)
 	_shell.append(mat)
+	_shell_meshes.append(mi)
 
 
 # ---- bay construction -------------------------------------------------------
@@ -317,14 +325,50 @@ func set_variant(index: int) -> void:
 	_shaft_mat.set_shader_parameter("tint", v["strip"])
 
 
-## Advance the hall. The shell scrolls in its shader; the bays physically move
-## and wrap, so you pass between the columns rather than past a picture.
-func advance(metres: float, grid_boost: float) -> void:
-	_scroll += metres
+## Keep the hall around the camera, wherever the camera has got to.
+##
+## The camera genuinely travels now — it is not parked at the origin with the
+## world sliding past it — so the hall follows instead. The shell (a finite
+## mesh) is re-centred on the camera every frame and its shader scroll is
+## compensated by exactly the same amount, which makes the move invisible; the
+## bays stay put in space and wrap once they are behind.
+##
+## `local_z` is the camera's position in this hall's own space, which is
+## negative as it advances. Nothing here cares how it got there, so flying in
+## through a doorway works the same as running.
+func track(local_z: float, grid_boost: float) -> void:
+	if not _clamped:
+		_shell_root.position.z = local_z
+		_scroll = -local_z
 	for mat in _shell:
 		mat.set_shader_parameter("scroll", _scroll)
 		mat.set_shader_parameter("grid_boost", grid_boost)
+	if _clamped:
+		return
 	for bay in _bays:
-		bay.position.z += metres
-		while bay.position.z > BEHIND:
+		while bay.position.z > local_z + BEHIND:
 			bay.position.z -= _span
+		while bay.position.z < local_z + BEHIND - _span:
+			bay.position.z += _span
+
+
+## Make this hall stop at `far_z` — the wall of an intersection — and start at
+## `near_z`. Bays outside the range are hidden rather than moved, so nothing
+## pokes through into the chamber.
+func clamp_range(near_z: float, far_z: float) -> void:
+	_clamped = true
+	_shell_root.position.z = 0.0
+	_scroll = 0.0
+	for mat in _shell:
+		mat.set_shader_parameter("scroll", 0.0)
+	_shape_shell(near_z, far_z)
+	for bay in _bays:
+		bay.visible = bay.position.z <= near_z and bay.position.z >= far_z - Tuning.BAY_LEN
+
+
+## Back to an endless hall that follows the camera.
+func release() -> void:
+	_clamped = false
+	_shape_shell(BEHIND, -LENGTH)
+	for bay in _bays:
+		bay.visible = true

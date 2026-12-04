@@ -21,6 +21,9 @@ const WELL_R := Tuning.SHAFT_WELL       ## inner edge of the galleries
 const SEGMENTS := 36                    ## facets around a ring
 
 var _wall_mat: ShaderMaterial
+var _wall_root: Node3D
+var _wall_mesh: MeshInstance3D
+var _clamped := false
 var _mats := {}
 var _glow_mat: StandardMaterial3D
 var _levels: Array[Node3D] = []
@@ -32,6 +35,8 @@ var _span := 0.0
 func _ready() -> void:
 	_span = LEVELS * LEVEL_GAP
 	_build_materials()
+	_wall_root = Node3D.new()
+	add_child(_wall_root)
 	_build_wall()
 	_build_levels()
 	_build_furnace()
@@ -89,7 +94,8 @@ func _build_wall() -> void:
 	mi.mesh = cyl
 	mi.material_override = _wall_mat
 	mi.extra_cull_margin = HEIGHT
-	add_child(mi)
+	_wall_root.add_child(mi)
+	_wall_mesh = mi
 
 
 # ---- the ring galleries -----------------------------------------------------
@@ -472,14 +478,43 @@ func set_variant(index: int) -> void:
 	_glow_mat.albedo_color = (v["lamp"] as Color).lerp(Color8(255, 176, 86), 0.7)
 
 
-## Advance the shaft. `direction` is +1 climbing (the world streams downward
-## past you) and -1 falling.
-func advance(metres: float, direction: float) -> void:
-	_scroll += metres * direction
+## Keep the shaft around the camera — the same arrangement as the hall. The
+## wall is re-centred on the camera's height with its scroll compensated, and
+## the gallery levels hold their place in space and wrap as they pass.
+func track(local_y: float) -> void:
+	if _clamped:
+		return
+	_wall_root.position.y = local_y
+	_scroll = local_y - HEIGHT * 0.5
 	_wall_mat.set_shader_parameter("scroll", _scroll)
 	for level in _levels:
-		level.position.y -= metres * direction
-		while level.position.y < -_span * 0.5:
+		while level.position.y < local_y - _span * 0.5:
 			level.position.y += _span
-		while level.position.y > _span * 0.5:
+		while level.position.y > local_y + _span * 0.5:
 			level.position.y -= _span
+
+
+## Make this shaft stop at the floor (or roof) of an intersection, so the
+## chamber is not drawn inside a tube that carries on through it.
+func clamp_range(near_y: float, far_y: float) -> void:
+	_clamped = true
+	var low: float = minf(near_y, far_y)
+	var high: float = maxf(near_y, far_y)
+	var cyl := _wall_mesh.mesh as CylinderMesh
+	cyl.height = high - low
+	_wall_root.position.y = (low + high) * 0.5
+	_wall_mat.set_shader_parameter("v_scale", cyl.height)
+	_scroll = low
+	_wall_mat.set_shader_parameter("scroll", _scroll)
+	for level in _levels:
+		level.visible = level.position.y >= low and level.position.y <= high
+
+
+## Back to an endless shaft that follows the camera.
+func release() -> void:
+	_clamped = false
+	var cyl := _wall_mesh.mesh as CylinderMesh
+	cyl.height = HEIGHT
+	_wall_mat.set_shader_parameter("v_scale", HEIGHT)
+	for level in _levels:
+		level.visible = true

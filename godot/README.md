@@ -146,6 +146,42 @@ from underneath; without it they render as flat black cut-outs.
 Variant tint is deliberately held back here (`lerp` toward white) — at full
 strength it buries the rust and grating the shaft is built out of.
 
+## The intersection
+
+A junction hall where a vertical shaft meets four galleries, built in the same
+language as the shafts: 60 x 60 footprint, 46 m to the roof, a 17 m well
+through the middle of the floor and the same hole above it, four doorways in
+the walls at exactly the hall's own 28 x 19 section, two gallery rings inside,
+corner pipe stacks, gantries overhead and a ring of lamps round the well.
+
+**It is a place, not a transition effect.** There is no cut into it, no fade,
+no reframe: the camera flies in through a doorway, drifts to a hover over the
+well while you choose, and flies out through another. The hall you arrived by
+is visible behind you the whole time you are deciding, because it is still
+there. Each of the other five doorways opens onto a real stub of the tube that
+lies that way, dressed and tinted with its own variant, and the one you pick
+simply continues into the full section.
+
+Three things had to be true for that to work, and each took a fix:
+
+- **The camera genuinely travels.** It used to sit at the origin with the
+  world sliding past it, which makes flying into a room impossible. Now
+  `Corridor.track` / `Shaft.track` keep the tube around the camera instead:
+  the shell is re-centred every frame with its shader scroll compensated by
+  exactly the same amount — invisible — while the bays and gallery levels hold
+  their place in space and wrap once they are behind.
+- **A tube has to be able to stop.** The hall followed the camera straight
+  through the intersection and hid it. `clamp_range` rebuilds the shell to end
+  at the chamber wall and hides the bays beyond, so the hall ends in a doorway.
+- **Doorways must match their exits.** `Basis.looking_at(-dir)` has its +Z
+  along `dir`, so every wall, frame and stub was first built on the opposite
+  side of the room from the face it belonged to.
+
+Slow motion is the arrival: the run winds down to a sixth of its speed across
+the last 90 m rather than stopping dead at a threshold, and the grapple throws
+you out at 1.7x. The character's run cycle is tied to speed, so it stretches
+and snaps back with it.
+
 ## Sentinels and the vision cone
 
 An enemy stands in the hallway sweeping a cone of vision; staying out of it is
