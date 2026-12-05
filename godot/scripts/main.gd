@@ -1,13 +1,22 @@
 extends Node3D
 ## Solar Punk Hero — Godot port.
 ##
-## The camera genuinely travels through a continuous world. It is not parked at
-## the origin with scenery sliding past it, and there is no cut, fade or
-## reframe anywhere in the run: you fly down a hall, in through the doorway of
-## an intersection, hover over its well while you choose, and fly out through
-## another doorway into whatever lies that way. The halls and shafts follow the
-## camera (see Corridor.track / Shaft.track), which is what makes that possible
-## without the world having to be infinite.
+## The camera travels through a continuous world. There is no cut, fade or
+## reframe anywhere in a run: you fly down a hall, in through the doorway of an
+## intersection, hover over its well while you choose, and fly out through
+## another doorway into whatever lies that way.
+##
+## The hard part is not the geometry, it is that NOTHING may change state in a
+## single frame while it is on screen. Everything that used to switch at the
+## moment of committing — palette, fog, which tube is drawn, the runner's pose,
+## the heading — is now either crossfaded over time or arranged to happen out
+## of sight. Two rules keep it honest:
+##
+##   1. There are TWO of every tube. The hall you arrived by keeps existing,
+##      in its own instance, while the hall you are leaving for is built in
+##      the other one. Nothing is ever re-pointed under the player's feet.
+##   2. Anything that must appear or vanish does it beyond the fog, or behind
+##      the chamber's own walls.
 ##
 ## Two axes of state, as in the canvas build at ../SolarPunkHero.html:
 ##   phase — where you are in the run (running, arriving, choosing, launching)
@@ -16,9 +25,16 @@ extends Node3D
 enum Phase { RUN, APPROACH, HUB, COMMIT, CRASH }
 enum Mode { FLAT, CLIMB, FALL }
 
-const GATE_DISTANCE := 90.0     ## how far ahead a crossing appears
+## Crossings are planted beyond the fog, so the chamber and the sudden end of
+## the tube you are in both appear in cloud rather than popping into a clear
+## view. These must stay larger than the matching fog distance plus Hub.HALF.
+const GATE_DISTANCE_FLAT := 145.0
+const GATE_DISTANCE_SHAFT := 125.0
+const SLOW_FROM := 70.0         ## where the run starts winding down
 const SLOWEST := 0.16           ## speed multiplier at the chamber threshold
-const LAUNCH_SPEED := 1.7       ## multiplier the grapple throws you out at
+const LAUNCH_SPEED := 1.7
+const TURN_TIME := 1.5          ## seconds to swing onto the new heading
+const BLEND_TIME := 1.6         ## seconds to crossfade the palette
 const CRASH_DUR := 1.15
 
 var phase: int = Phase.RUN
@@ -28,8 +44,8 @@ var speed := Tuning.BASE_SPEED
 var variant := 0
 var next_gate := 0.0
 
-var travelled := 0.0            ## metres along the current hall
-var shaft_y := 0.0              ## height within the current shaft
+var travelled := 0.0
+var shaft_y := 0.0
 var player_x := 0.0
 var camera_x := 0.0
 var cross := Vector2.ZERO
@@ -39,19 +55,29 @@ var boost_cd := 0.0
 var grid_boost := 0.0
 
 var hub_timer := 0.0
-var yaw := 0.0
-var pitch := 0.0
+## Free-look is kept as a basis, not as yaw/pitch angles. Euler angles have a
+## pole straight up and straight down — exactly where the shaft exits are —
+## and near it a small yaw swings the whole image around the view axis, which
+## reads as the camera snapping between angles.
+var hub_basis := Basis.IDENTITY
 var commit_t := 0.0
 var commit_from := Basis.IDENTITY
-var commit_origin := Vector3.ZERO
 var chosen_exit := 0
 var crash_t := 0.0
 var shake := 0.0
 var spotted := false
 
+var blend_t := 1.0              ## palette crossfade, 0 at a commit
+var blend_from := {}
+var fog_from := 0.0
+var ambient_from := 0.0
+
 var _camera: Camera3D
-var _corridor: Corridor
-var _shaft: Shaft
+var _halls: Array[Corridor] = []
+var _shafts: Array[Shaft] = []
+var _hall_i := 0
+var _shaft_i := 0
+var _old_tube: Node3D = null
 var _runner: Runner
 var _hub: Hub
 var _hud: Hud
@@ -68,6 +94,10 @@ func _ready() -> void:
 	_env.fog_mode = Environment.FOG_MODE_DEPTH
 	_env.fog_depth_begin = 10.0
 	_env.fog_depth_curve = 1.4
+	_env.fog_depth_end = 72.0
+	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	_env.ambient_light_color = Color8(96, 112, 140)
+	_env.ambient_light_energy = 0.46
 	var we := WorldEnvironment.new()
 	we.environment = _env
 	add_child(we)
@@ -76,8 +106,6 @@ func _ready() -> void:
 	key.rotation_degrees = Vector3(-62, 24, 0)
 	key.light_energy = 1.15
 	add_child(key)
-	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	_env.ambient_light_color = Color8(96, 112, 140)
 
 	_camera = Camera3D.new()
 	_camera.fov = 70.0
@@ -85,12 +113,16 @@ func _ready() -> void:
 	_camera.far = 320.0
 	add_child(_camera)
 
-	_corridor = Corridor.new()
-	add_child(_corridor)
-
-	_shaft = Shaft.new()
-	_shaft.visible = false
-	add_child(_shaft)
+	# two of each: the one you are in, and the one you are leaving for
+	for i in 2:
+		var hall := Corridor.new()
+		hall.visible = i == 0
+		add_child(hall)
+		_halls.append(hall)
+		var shaft := Shaft.new()
+		shaft.visible = false
+		add_child(shaft)
+		_shafts.append(shaft)
 
 	_runner = Runner.new()
 	add_child(_runner)
@@ -117,46 +149,84 @@ func _ready() -> void:
 	_hud.layer = 2
 	add_child(_hud)
 
-	_apply_variant(0)
-	_place_world()
+	variant = 0
+	_hall().set_variant(0)
+	_patrol.global_transform = _hall().global_transform
+	_patrol.reset(0.0)
+	# The environment starts on Godot's default sky-blue fog unless it is told
+	# otherwise; without this the first crossing's crossfade starts from the
+	# wrong colour and the whole frame jumps the instant you commit.
+	_apply_palette_now(0, Mode.FLAT)
+	_runner.set_pose(Runner.Pose.RUN, true)
 	next_gate = randf_range(Tuning.GATE_FIRST_MIN, Tuning.GATE_FIRST_MAX)
 
 
-func _apply_variant(index: int) -> void:
-	variant = index % Tuning.VARIANTS.size()
-	_corridor.set_variant(variant)
-	_shaft.set_variant(variant)
-	var v: Dictionary = Tuning.VARIANTS[variant]
-	_env.background_color = v["dark"]
-	_env.fog_light_color = (v["dark"] as Color).lerp(v["strip"], 0.30)
+func _hall() -> Corridor:
+	return _halls[_hall_i]
 
 
-func _place_world() -> void:
-	var flat := mode == Mode.FLAT
-	_corridor.visible = flat
-	_shaft.visible = not flat
-	_patrol.visible = flat
-	_env.fog_depth_end = 72.0 if flat else 120.0
-	_env.ambient_light_energy = 0.46 if flat else 0.62
-	if flat:
-		_patrol.reset()
-	else:
-		_patrol.detection = 0.0
-		_patrol.spotted = false
-	_runner.set_pose(Runner.Pose.RUN if flat else
-		(Runner.Pose.ASCEND if mode == Mode.CLIMB else Runner.Pose.SKYDIVE))
+func _shaft() -> Shaft:
+	return _shafts[_shaft_i]
 
 
 func _tube() -> Node3D:
-	return _corridor if mode == Mode.FLAT else _shaft
+	return _hall() if mode == Mode.FLAT else _shaft()
+
+
+# ---- palette ----------------------------------------------------------------
+## The world's colour is never switched, only crossfaded. A commit sets the new
+## variant on the tube you are flying INTO — which is still out of sight behind
+## a stub — and starts this blend for everything global.
+func _blend_palette(delta: float) -> void:
+	if blend_t >= 1.0:
+		return
+	blend_t = minf(1.0, blend_t + delta / BLEND_TIME)
+	var k := blend_t * blend_t * (3.0 - 2.0 * blend_t)
+	var to: Dictionary = Tuning.VARIANTS[variant]
+	var dark: Color = (blend_from["dark"] as Color).lerp(to["dark"], k)
+	var strip: Color = (blend_from["strip"] as Color).lerp(to["strip"], k)
+	_env.background_color = dark
+	_env.fog_light_color = dark.lerp(strip, 0.30)
+	_env.fog_depth_end = lerpf(fog_from, _fog_for(mode), k)
+	_env.ambient_light_energy = lerpf(ambient_from, _ambient_for(mode), k)
+
+
+## Set the environment to a variant immediately. Only for startup and
+## restarts — a live change goes through _start_blend.
+func _apply_palette_now(index: int, m: int) -> void:
+	var v: Dictionary = Tuning.VARIANTS[index]
+	_env.background_color = v["dark"]
+	_env.fog_light_color = (v["dark"] as Color).lerp(v["strip"], 0.30)
+	_env.fog_depth_end = _fog_for(m)
+	_env.ambient_light_energy = _ambient_for(m)
+	blend_from = v
+	blend_t = 1.0
+
+
+func _fog_for(m: int) -> float:
+	return 72.0 if m == Mode.FLAT else 95.0
+
+
+func _ambient_for(m: int) -> float:
+	return 0.46 if m == Mode.FLAT else 0.62
+
+
+func _start_blend(to_variant: int) -> void:
+	# the variant's own colours, NOT the environment's current ones: fog_light
+	# is already dark.lerp(strip), and feeding that back in applies the mix
+	# twice, which darkens the whole room in a single frame
+	blend_from = Tuning.VARIANTS[variant]
+	fog_from = _env.fog_depth_end
+	ambient_from = _env.ambient_light_energy
+	variant = to_variant
+	blend_t = 0.0
 
 
 # ---- input ------------------------------------------------------------------
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and phase == Phase.HUB \
 			and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-		yaw -= event.relative.x * 0.005
-		pitch = clampf(pitch - event.relative.y * 0.005, -PI * 0.49, PI * 0.49)
+		_look(-event.relative.x * 0.005, -event.relative.y * 0.005)
 	elif event.is_action_pressed("boost"):
 		if phase == Phase.HUB:
 			_try_commit()
@@ -175,6 +245,7 @@ func _process(delta: float) -> void:
 		Phase.CRASH:
 			_crash(delta)
 
+	_blend_palette(delta)
 	shake *= pow(0.02, delta)
 	_update_hud()
 
@@ -199,11 +270,10 @@ func _travel(delta: float) -> void:
 	var boosting := boost_t > 0.0
 
 	var target := _target_speed(boosting, gliding)
-	# Slow motion on the way in. The chamber is a decision, so the run winds
-	# down to a drift as it arrives rather than stopping dead at a threshold.
+	# Slow motion on the way in: the run winds down over the last stretch, so
+	# arriving is a deceleration rather than a stop at a threshold.
 	if phase == Phase.APPROACH:
-		var reach: float = _distance_to_hub()
-		var k: float = clampf(reach / GATE_DISTANCE, 0.0, 1.0)
+		var k: float = clampf(_distance_to_hub() / SLOW_FROM, 0.0, 1.0)
 		target *= lerpf(SLOWEST, 1.0, k * k)
 	speed = lerpf(speed, target, clampf(delta * 3.0, 0.0, 1.0))
 	grid_boost = lerpf(grid_boost, 1.0 if boosting else 0.0, clampf(delta * 6.0, 0.0, 1.0))
@@ -232,14 +302,15 @@ func _travel_hall(delta: float, advanced: float) -> void:
 		-Tuning.STEER_LIMIT, Tuning.STEER_LIMIT)
 	camera_x = lerpf(camera_x, player_x, clampf(delta * 6.0, 0.0, 1.0))
 
-	_corridor.track(-travelled, grid_boost)
-	_place_in_tube(_corridor, Vector3(camera_x, Tuning.CAM_Y, -travelled),
+	var hall := _hall()
+	hall.track(-travelled, grid_boost)
+	_place_in_tube(hall, Vector3(camera_x, Tuning.CAM_Y, -travelled),
 		Vector3(0, 0, -(player_x - camera_x) * 0.08))
-	_runner.global_transform = Transform3D(_corridor.global_basis,
-		_corridor.to_global(Vector3(player_x, 0.0, -travelled - Runner.AHEAD)))
+	_runner.global_transform = Transform3D(hall.global_basis,
+		hall.to_global(Vector3(player_x, 0.0, -travelled - Runner.AHEAD)))
 
 	if phase != Phase.APPROACH \
-			and _patrol.step(delta, advanced, _runner.global_position + Vector3(0, 1, 0)):
+			and _patrol.step(delta, -travelled, _runner.global_position + Vector3(0, 1, 0)):
 		_start_crash(true)
 
 
@@ -258,16 +329,15 @@ func _travel_shaft(delta: float, advanced: float) -> void:
 	cam_cross = cam_cross.lerp(cross * 0.6, clampf(delta * 4.0, 0.0, 1.0)) \
 		.limit_length(Tuning.PAN_MAX)
 
-	_shaft.track(shaft_y)
-	_place_in_tube(_shaft, Vector3(cam_cross.x, shaft_y, cam_cross.y),
+	var shaft := _shaft()
+	shaft.track(shaft_y)
+	_place_in_tube(shaft, Vector3(cam_cross.x, shaft_y, cam_cross.y),
 		Vector3(dir * PI * 0.5, 0, 0))
 	_runner.global_transform = Transform3D(
 		_camera.global_basis * Basis(Vector3.RIGHT, _runner.tilt()),
-		_shaft.to_global(Vector3(cross.x, shaft_y + dir * Runner.AHEAD, cross.y)))
+		shaft.to_global(Vector3(cross.x, shaft_y + dir * Runner.AHEAD, cross.y)))
 
 
-## Put the camera at a position expressed in the tube's own space, facing the
-## way that tube runs.
 func _place_in_tube(tube: Node3D, local: Vector3, extra_rotation: Vector3) -> void:
 	var basis := tube.global_basis * Basis.from_euler(extra_rotation)
 	_camera.global_transform = Transform3D(basis, tube.to_global(local) + _shake_offset())
@@ -289,37 +359,33 @@ func _shake_offset() -> Vector3:
 
 
 # ---- the crossing -----------------------------------------------------------
-## Put a chamber on the line we are already travelling, far enough ahead to see
-## it coming. From here until the launch is over, nothing is hidden or swapped:
-## the camera simply flies into a room.
+## Plant a chamber on the line we are already travelling, far enough out that
+## both it and the newly-capped end of this tube appear inside the fog.
 func _open_crossing() -> void:
 	phase = Phase.APPROACH
 	var forward := -_camera.global_basis.z
-	var centre := _camera.global_position + forward * GATE_DISTANCE
+	var reach := GATE_DISTANCE_FLAT if mode == Mode.FLAT else GATE_DISTANCE_SHAFT
+	var centre := _camera.global_position + forward * reach
 	if mode == Mode.FLAT:
-		centre.y = _corridor.global_position.y        # chamber floor meets the deck
+		centre.y = _hall().global_position.y
 	else:
 		centre.y -= Hub.CEILING * 0.5 if mode == Mode.CLIMB else -Hub.CEILING * 0.5
 
 	_hub.global_position = centre
 	_hub.visible = true
+	_hub.roll(_entry_face(forward), variant)
 
-	# Stop the tube we are in at the chamber wall. Without this the hall keeps
-	# following the camera straight through the intersection and hides it —
-	# which is exactly what it did the first time this was wired up.
+	# Cap the tube we are in at the chamber wall, or it follows the camera
+	# straight through the intersection and hides it.
 	if mode == Mode.FLAT:
-		var wall_z := _corridor.to_local(centre).z + Hub.HALF
-		_corridor.clamp_range(_corridor.to_local(_camera.global_position).z
-			+ Corridor.BEHIND, wall_z)
+		var hall := _hall()
+		hall.clamp_range(hall.to_local(_camera.global_position).z + Corridor.BEHIND,
+			hall.to_local(centre).z + Hub.HALF)
 	else:
-		var face_y: float = _shaft.to_local(centre).y + \
+		var shaft := _shaft()
+		var face_y: float = shaft.to_local(centre).y + \
 			(0.0 if mode == Mode.CLIMB else Hub.CEILING)
-		_shaft.clamp_range(_shaft.to_local(_camera.global_position).y, face_y)
-	# whichever face we are coming through is the way back, not an option
-	var entry := _entry_face(forward)
-	_hub.roll(entry, variant)
-	for i in Hub.FACES.size():
-		_hub._stubs[i].visible = i != entry
+		shaft.clamp_range(shaft.to_local(_camera.global_position).y, face_y)
 
 
 func _entry_face(forward: Vector3) -> int:
@@ -342,45 +408,61 @@ func _distance_to_hub() -> float:
 	return maxf(0.0, (_hover_point() - _camera.global_position).dot(forward))
 
 
+## Turn the free-look by a yaw and a pitch step: yaw about world up, pitch
+## about the camera's own right. No poles, no roll drift.
+func _look(yaw_step: float, pitch_step: float) -> void:
+	hub_basis = Basis(Vector3.UP, yaw_step) * hub_basis
+	hub_basis = hub_basis * Basis(Vector3.RIGHT, pitch_step)
+	hub_basis = hub_basis.orthonormalized()
+
+
+## Used by the capture harness to sweep the view onto a chosen exit the way a
+## player would drag it.
+func aim_at(dir: Vector3, weight: float) -> void:
+	var want := Basis.looking_at(dir, Vector3.UP if absf(dir.y) < 0.9 else Vector3.FORWARD)
+	hub_basis = hub_basis.slerp(want, weight).orthonormalized()
+
+
 func _enter_hub() -> void:
 	phase = Phase.HUB
 	hub_timer = Tuning.HUB_TIMER
-	# carry the arrival heading into free-look, so nothing snaps
-	var forward := -_camera.global_basis.z
-	yaw = atan2(-forward.x, -forward.z)
-	pitch = asin(clampf(forward.y, -1.0, 1.0))
-	_runner.set_pose(Runner.Pose.ASCEND)
+	hub_basis = _camera.global_basis          # carries the arrival heading
+	_runner.set_pose(Runner.Pose.ASCEND)      # blended, not snapped
 
 
 func _hover(delta: float) -> void:
-	# drift the last metres to a stop over the well
 	speed = lerpf(speed, 0.0, clampf(delta * 2.5, 0.0, 1.0))
-	var rest := _hover_point()
-	var pos := _camera.global_position.lerp(rest, clampf(delta * 1.8, 0.0, 1.0))
+	var pos := _camera.global_position.lerp(_hover_point(), clampf(delta * 1.8, 0.0, 1.0))
 
 	var rs := Tuning.HUB_LOOK_SPEED * delta
-	yaw -= Input.get_axis("steer_left", "steer_right") * rs
-	pitch = clampf(pitch + Input.get_axis("look_down", "look_up") * rs, -PI * 0.49, PI * 0.49)
+	_look(-Input.get_axis("steer_left", "steer_right") * rs,
+		Input.get_axis("look_down", "look_up") * rs)
 
-	var basis := Basis.from_euler(Vector3(pitch, yaw, 0))
+	var basis := hub_basis
 	_camera.global_transform = Transform3D(basis, pos + _shake_offset())
 	_hub.aim(-basis.z)
 
 	_runner.global_transform = Transform3D(basis * Basis(Vector3.RIGHT, _runner.tilt()),
 		pos + (-basis.z) * Runner.AHEAD)
 	_runner.step(delta, Tuning.BASE_SPEED * 0.3)
-
-	# keep the tube we arrived in drawn behind us, so the doorway is a view
-	if mode == Mode.FLAT:
-		_corridor.track(_corridor.to_local(pos).z, grid_boost)
-	else:
-		_shaft.track(_shaft.to_local(pos).y)
+	_track_current(pos)
 
 	hub_timer -= delta
 	if hub_timer <= 0.0:
 		_start_crash()
 
 
+func _track_current(pos: Vector3) -> void:
+	if mode == Mode.FLAT:
+		_hall().track(_hall().to_local(pos).z, grid_boost)
+	else:
+		_shaft().track(_shaft().to_local(pos).y)
+
+
+## Committing changes almost nothing on screen. The destination tube is built
+## in the spare instance, BEYOND the stub you are about to fly down, so it is
+## out of sight; the tube you arrived in is left exactly where it is; and the
+## palette starts a crossfade rather than switching.
 func _try_commit() -> void:
 	if _hub.locked < 0:
 		return
@@ -388,96 +470,109 @@ func _try_commit() -> void:
 	chosen_exit = _hub.locked
 	commit_t = 0.0
 	commit_from = _camera.global_basis
-	commit_origin = _camera.global_position
-	_apply_variant(_hub.exit_variants[chosen_exit])
 
 	var dir: Vector3 = Hub.FACES[chosen_exit]["dir"]
-	mode = Mode.FLAT if absf(dir.y) < 0.5 else (Mode.CLIMB if dir.y > 0.0 else Mode.FALL)
-	# the doorway we came in by goes back to showing a stub, because the tube
-	# behind us is about to be re-used as the one ahead
-	_hub._stubs[_hub.entry_face].visible = true
-	_hub._stubs[chosen_exit].visible = false      # the real tube takes over
-	_place_destination(dir)
-	_place_world()
+	var next_mode: int = Mode.FLAT if absf(dir.y) < 0.5 else \
+		(Mode.CLIMB if dir.y > 0.0 else Mode.FALL)
+	_old_tube = _tube()
+	_place_destination(dir, next_mode)
+	mode = next_mode
+	_start_blend(_hub.exit_variants[chosen_exit])
+	_runner.set_pose(Runner.Pose.RUN if mode == Mode.FLAT else
+		(Runner.Pose.ASCEND if mode == Mode.CLIMB else Runner.Pose.SKYDIVE))
 
 
-## Line the destination tube up with the doorway we are about to go through.
-func _place_destination(dir: Vector3) -> void:
-	if mode == Mode.FLAT:
-		var basis := Basis.looking_at(dir, Vector3.UP)
-		var origin := _hub.global_position + dir * Hub.HALF
+func _place_destination(dir: Vector3, next_mode: int) -> void:
+	if next_mode == Mode.FLAT:
+		_hall_i = 1 - _hall_i if _old_tube is Corridor else _hall_i
+		var hall := _hall()
+		hall.set_variant(_hub.exit_variants[chosen_exit])
+		var origin := _hub.global_position + dir * (Hub.HALF + Hub.STUB)
 		origin.y = _hub.global_position.y
-		_corridor.global_transform = Transform3D(basis, origin)
-		# starts at the doorway and runs away from the chamber
-		_corridor.clamp_range(0.0, -Corridor.LENGTH)
-		travelled = -_corridor.to_local(_camera.global_position).z
-		player_x = clampf(_corridor.to_local(_camera.global_position).x,
-			-Tuning.STEER_LIMIT, Tuning.STEER_LIMIT)
-		camera_x = player_x
+		hall.global_transform = Transform3D(Basis.looking_at(dir, Vector3.UP), origin)
+		hall.clamp_range(0.0, -Corridor.LENGTH)
+		hall.visible = true
+		player_x = 0.0
+		camera_x = 0.0
+		_patrol.global_transform = hall.global_transform
+		_patrol.reset(0.0)
 	else:
+		_shaft_i = 1 - _shaft_i if _old_tube is Shaft else _shaft_i
+		var shaft := _shaft()
+		shaft.set_variant(_hub.exit_variants[chosen_exit])
 		var top := dir.y > 0.0
-		_shaft.global_transform = Transform3D(Basis.IDENTITY,
-			_hub.global_position + Vector3(0, Hub.CEILING if top else 0.0, 0))
-		_shaft.clamp_range(0.0, Shaft.HEIGHT * (0.5 if top else -0.5))
-		shaft_y = _shaft.to_local(_camera.global_position).y
+		var from_y: float = (Hub.CEILING + Hub.STUB) if top else -Hub.STUB
+		shaft.global_transform = Transform3D(Basis.IDENTITY,
+			_hub.global_position + Vector3(0, from_y, 0))
+		shaft.clamp_range(0.0, Shaft.HEIGHT * (0.5 if top else -0.5))
+		shaft.visible = true
 		cross = Vector2.ZERO
 		cam_cross = Vector2.ZERO
 
 
-## The grapple throw: accelerate out of the chamber along the chosen axis,
-## swinging the heading onto the new tube as we go. No fade, no cut — by the
-## time the chamber is behind us we are simply running again.
+## The grapple throw. The heading swings onto the new tube over TURN_TIME —
+## slow enough to read as a turn rather than a cut — while the camera
+## accelerates out through the doorway.
 func _launch(delta: float) -> void:
 	commit_t += delta
-	var t := clampf(commit_t / Tuning.COMMIT_DUR, 0.0, 1.0)
-	var eased := 1.0 - pow(1.0 - t, 3.0)
+	var turn := clampf(commit_t / TURN_TIME, 0.0, 1.0)
+	var eased := turn * turn * (3.0 - 2.0 * turn)
 
 	var dir: Vector3 = Hub.FACES[chosen_exit]["dir"]
-	speed = lerpf(speed, Tuning.BASE_SPEED * LAUNCH_SPEED, clampf(delta * 4.0, 0.0, 1.0))
-	var pos := _camera.global_position + dir * speed * delta
+	speed = lerpf(speed, Tuning.BASE_SPEED * LAUNCH_SPEED, clampf(delta * 2.2, 0.0, 1.0))
 
-	var target_basis := _corridor.global_basis if mode == Mode.FLAT else \
-		_shaft.global_basis * Basis.from_euler(
+	var target_basis: Basis
+	if mode == Mode.FLAT:
+		target_basis = _hall().global_basis
+	else:
+		target_basis = _shaft().global_basis * Basis.from_euler(
 			Vector3((1.0 if mode == Mode.CLIMB else -1.0) * PI * 0.5, 0, 0))
 	var basis := commit_from.slerp(target_basis, eased)
-	# drop from the hover down to running height as we fly out of a doorway
+
+	# Fly along where we are LOOKING, not along the exit axis. The aim is
+	# already within the lock angle of the doorway, so the path is the same —
+	# but starting it on the old heading means no sideways jolt on frame one,
+	# and the runner (who carries the fill light) stays in front of the camera
+	# instead of being flung to one side.
+	var pos := _camera.global_position + (-basis.z) * speed * delta
+
+	# settle down to running height on the way out of a doorway
 	if mode == Mode.FLAT:
-		var want := _corridor.to_global(Vector3(player_x, Tuning.CAM_Y, 0)).y
-		pos.y = lerpf(pos.y, want, clampf(delta * 3.0, 0.0, 1.0))
+		var want := _hall().to_global(Vector3(0, Tuning.CAM_Y, 0)).y
+		pos.y = lerpf(pos.y, want, clampf(delta * 1.6, 0.0, 1.0))
 
 	_camera.global_transform = Transform3D(basis, pos + _shake_offset())
 	_runner.global_transform = Transform3D(basis * Basis(Vector3.RIGHT, _runner.tilt()),
-		pos + dir * Runner.AHEAD)
+		pos + (-basis.z) * Runner.AHEAD)
 	_runner.step(delta, speed)
 
 	if mode == Mode.FLAT:
-		travelled = -_corridor.to_local(pos).z
-		_corridor.track(-travelled, grid_boost)
+		travelled = -_hall().to_local(pos).z
+		_hall().track(-travelled, grid_boost)
 	else:
-		shaft_y = _shaft.to_local(pos).y
-		_shaft.track(shaft_y)
-
+		shaft_y = _shaft().to_local(pos).y
+		_shaft().track(shaft_y)
 	distance += speed * delta
 
-	# out of the room: hand back to the normal run
+	# Hand back to the normal run once we are properly inside the new tube and
+	# the turn has finished. Everything that disappears does so behind us.
 	var out := (pos - _hub.global_position).dot(dir)
-	if out > Hub.HALF + 20.0:
+	if out > Hub.HALF + Hub.STUB + 25.0 and turn >= 1.0:
 		_finish_commit()
 
 
 func _finish_commit() -> void:
 	phase = Phase.RUN
 	_hub.visible = false
-	# the chamber is behind us: the tube can go back to being endless
+	if _old_tube != null:
+		_old_tube.visible = false
+		_old_tube = null
 	if mode == Mode.FLAT:
-		_corridor.release()
+		_hall().release()
 	else:
-		_shaft.release()
-	for i in Hub.FACES.size():
-		_hub._stubs[i].visible = true
+		_shaft().release()
 	next_gate = distance + randf_range(Tuning.GATE_NEXT_MIN, Tuning.GATE_NEXT_MAX)
-	if mode == Mode.FLAT:
-		_patrol.reset()
+	_patrol.visible = mode == Mode.FLAT
 
 
 # ---- failure ----------------------------------------------------------------
@@ -510,11 +605,22 @@ func _restart() -> void:
 	spotted = false
 	phase = Phase.RUN
 	_hub.visible = false
-	_corridor.global_transform = Transform3D.IDENTITY
-	_corridor.release()
-	_shaft.release()
-	_apply_variant(0)
-	_place_world()
+	_old_tube = null
+
+	for shaft in _shafts:
+		shaft.visible = false
+		shaft.release()
+	for i in _halls.size():
+		_halls[i].global_transform = Transform3D.IDENTITY
+		_halls[i].release()
+		_halls[i].visible = i == _hall_i
+	_hall().set_variant(0)
+	variant = 0
+	_apply_palette_now(0, Mode.FLAT)
+	_runner.set_pose(Runner.Pose.RUN, true)
+	_patrol.visible = true
+	_patrol.global_transform = _hall().global_transform
+	_patrol.reset(0.0)
 	next_gate = randf_range(Tuning.GATE_FIRST_MIN, Tuning.GATE_FIRST_MAX)
 
 

@@ -482,6 +482,12 @@ func set_variant(index: int) -> void:
 ## wall is re-centred on the camera's height with its scroll compensated, and
 ## the gallery levels hold their place in space and wrap as they pass.
 func track(local_y: float) -> void:
+	# The fire below and the daylight above are distances, not objects: they
+	# ride with the camera. Left fixed to the node, a long fall eventually
+	# flies THROUGH the furnace disc, which fills the screen with flat orange
+	# for a few frames — the single worst flash in the whole run.
+	if _furnace != null:
+		_furnace.position.y = local_y
 	if _clamped:
 		return
 	_wall_root.position.y = local_y

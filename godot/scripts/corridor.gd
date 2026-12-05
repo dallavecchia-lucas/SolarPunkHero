@@ -18,7 +18,10 @@ extends Node3D
 ## Only sentinels stand in it.
 
 const LENGTH := 150.0
-const BEHIND := 10.0
+## Generous, deliberately: a bay wraps when it is this far behind, and it
+## reappears a span further on. Too small a margin and it pops back into view
+## inside the fog instead of beyond it.
+const BEHIND := 40.0
 const BAYS := 13
 
 var _shell: Array[ShaderMaterial] = []

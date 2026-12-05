@@ -59,7 +59,11 @@ const POSE_ASCEND := {
 ## read end-on just looks like someone standing up.
 const TILT := {Pose.RUN: 0.0, Pose.SKYDIVE: 16.0, Pose.ASCEND: -24.0}
 
+const POSE_BLEND := 0.55   ## seconds to open or stow the wings
+
 var pose: int = Pose.RUN
+var _blend := 1.0          ## 0 = still in the old pose, 1 = fully in `pose`
+var _mesh_swapped := true
 var _skeleton: Skeleton3D
 var _anim: AnimationPlayer
 var _stowed: MeshInstance3D
@@ -93,11 +97,28 @@ func _ready() -> void:
 	set_pose(Pose.RUN)
 
 
-func set_pose(next: int) -> void:
+## Change pose. Blended over POSE_BLEND seconds unless `now` is set, because a
+## pose that snaps in one frame is exactly the kind of jump that makes a
+## transition read as a cut.
+func set_pose(next: int, now: bool = false) -> void:
+	if next == pose and not now:
+		return
 	pose = next
+	_blend = 1.0 if now else 0.0
+	_mesh_swapped = false
+	if now:
+		_swap_mesh()
+	# the animation keeps running underneath a shaft pose, so there is
+	# something to blend FROM
+	if pose == Pose.RUN and _anim.current_animation != "Running":
+		_anim.play("Running")
+
+
+func _swap_mesh() -> void:
 	var flying := pose != Pose.RUN
 	_stowed.visible = not flying
 	_wings.visible = flying
+	_mesh_swapped = true
 	if flying:
 		_anim.stop()
 	elif _anim.current_animation != "Running":
@@ -111,17 +132,28 @@ func tilt() -> float:
 
 func step(delta: float, speed: float) -> void:
 	_t += delta
-	if pose == Pose.RUN:
-		_anim.speed_scale = clampf(speed / Tuning.BASE_SPEED, 0.6, 2.2)
+	if _blend < 1.0:
+		_blend = minf(1.0, _blend + delta / POSE_BLEND)
+		# swap the mesh at the half-way point, where the silhouette is closest
+		if not _mesh_swapped and _blend >= 0.5:
+			_swap_mesh()
+	_anim.speed_scale = clampf(speed / Tuning.BASE_SPEED, 0.6, 2.2)
+	if pose == Pose.RUN and _blend >= 1.0:
 		return
-	_apply_pose(POSE_SKYDIVE if pose == Pose.SKYDIVE else POSE_ASCEND)
+	var table: Dictionary = POSE_SKYDIVE if pose == Pose.SKYDIVE else POSE_ASCEND
+	var weight := _blend if pose != Pose.RUN else 1.0 - _blend
+	_apply_pose(table, weight)
 
 
 ## Lay a pose table over the rest pose, with a slow flutter so the diver is
 ## never perfectly still in the airstream.
-func _apply_pose(table: Dictionary) -> void:
+func _apply_pose(table: Dictionary, weight: float = 1.0) -> void:
+	# `weight` eases the whole table in or out over the rest pose, which is
+	# what turns a pose change into a movement rather than a jump
 	for i in _skeleton.get_bone_count():
-		_skeleton.set_bone_pose_rotation(i, _skeleton.get_bone_rest(i).basis.get_rotation_quaternion())
+		var rest := _skeleton.get_bone_rest(i).basis.get_rotation_quaternion()
+		var current := _skeleton.get_bone_pose_rotation(i)
+		_skeleton.set_bone_pose_rotation(i, current.slerp(rest, weight))
 
 	var flutter := sin(_t * 2.6) * 2.5
 	var flutter2 := sin(_t * 1.9 + 1.0) * 3.0
@@ -136,4 +168,6 @@ func _apply_pose(table: Dictionary) -> void:
 			e += Vector3(flutter2, 0, 0)
 		var delta := Quaternion.from_euler(Vector3(deg_to_rad(e.x), deg_to_rad(e.y), deg_to_rad(e.z)))
 		var rest := _skeleton.get_bone_rest(idx).basis.get_rotation_quaternion()
-		_skeleton.set_bone_pose_rotation(idx, rest * delta)
+		var posed := rest * delta
+		_skeleton.set_bone_pose_rotation(idx,
+			_skeleton.get_bone_pose_rotation(idx).slerp(posed, weight))

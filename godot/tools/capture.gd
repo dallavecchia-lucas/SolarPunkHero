@@ -39,10 +39,14 @@ func _crossing(name: String, face: int) -> void:
 			if i != main._hub.entry_face and absf((Hub.FACES[i]["dir"] as Vector3).y) < 0.5:
 				target = i
 				break
+	# turn the view the way a player would drag it, over about a second.
+	# Snapping yaw/pitch in one frame was a capture artefact that made the
+	# footage look like the game was cutting between angles.
 	var dir: Vector3 = Hub.FACES[target]["dir"]
-	main.yaw = atan2(-dir.x, -dir.z)
-	main.pitch = asin(clampf(dir.y, -1.0, 1.0))
-	await _wait(30)
+	for i in 48:
+		main.aim_at(dir, 0.08)
+		await get_tree().process_frame
+	await _wait(25)
 	_shot("%s_aimed" % name)
 	main._try_commit()
 	await _wait(200)

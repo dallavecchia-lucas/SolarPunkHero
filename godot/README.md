@@ -162,7 +162,53 @@ there. Each of the other five doorways opens onto a real stub of the tube that
 lies that way, dressed and tinted with its own variant, and the one you pick
 simply continues into the full section.
 
-Three things had to be true for that to work, and each took a fix:
+### Nothing may change in a single frame
+
+The geometry was the easy half. What made early builds read as "blinking and
+quick angle switches" was a dozen things all switching state on the frame you
+pressed commit. The rules now:
+
+- **Two of every tube.** The hall you arrived by keeps existing in its own
+  instance while the hall you are leaving for is built in the other, so
+  nothing is ever re-pointed under the player.
+- **Anything that appears or vanishes does it beyond the fog** — which is why
+  crossings are planted 145 m out and exit stubs are 70 m long. Place the
+  destination any closer and it pops into a clear view.
+- **Palette crossfades, never switches** (`_start_blend`, 1.6 s).
+- **Pose blends** (`Runner.set_pose`, 0.55 s, mesh swapped at the half-way
+  point where the silhouette matches).
+- **Heading swings over 1.5 s**, and the camera flies along where it is
+  LOOKING rather than along the exit axis — the aim is already inside the
+  lock angle, so the path is the same but there is no sideways jolt on frame
+  one, and the runner (who carries the fill light) stays in front of the
+  camera instead of being flung aside.
+
+Four bugs found by measuring frame-to-frame difference across a whole
+crossing rather than by watching it, each a single-frame jump:
+
+1. The camera **fell through the furnace disc** — it was fixed in space while
+   the camera now genuinely travels, so a long fall ended in a few frames of
+   flat orange. The fire and the daylight are distances, not objects: they
+   ride with the camera now.
+2. The camera **passed through the chamber's gantry beams**, which spanned the
+   well at exactly the height you descend through. They are cantilevers with
+   the middle left out.
+3. `fog_light_color` is already `dark.lerp(strip)`, and the crossfade read it
+   back as its start colour, applying the mix twice and darkening the room in
+   one frame.
+4. The environment was **never given a palette at startup**, so it sat on
+   Godot's default blue-grey fog and the first crossing jumped to the real
+   colours. `_apply_palette_now` fixes the start; everything else blends.
+
+Free-look is held as a **basis, not euler angles**. Yaw/pitch have a pole
+straight up and straight down — exactly where the shaft exits are — and near
+it a small yaw swings the whole image about the view axis, which reads as the
+camera snapping between angles.
+
+Measured: worst frame-to-frame change across all three crossings went from
+124 (a full-screen flash) to 17, with no outliers above ordinary motion.
+
+Three things had to be true for the geometry to work, and each took a fix:
 
 - **The camera genuinely travels.** It used to sit at the origin with the
   world sliding past it, which makes flying into a room impossible. Now

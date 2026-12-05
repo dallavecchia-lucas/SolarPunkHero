@@ -23,7 +23,10 @@ const WELL_R := Tuning.SHAFT_WELL
 const DOOR_W := Tuning.TUN_HW         ## half-width of a hall doorway
 const DOOR_H := Tuning.CAM_Y + Tuning.TUN_CEIL
 const HOVER_Y := 7.0          ## where the camera comes to rest over the well
-const STUB := 26.0            ## how far each exit is previewed beyond the wall
+## Long on purpose. The real tube is placed at the far end of this, so it has
+## to appear beyond the fog — otherwise it pops into existence in plain view
+## the moment you commit.
+const STUB := 70.0
 const SEGMENTS := 36
 
 ## The six faces, in chamber space. One of them is where you came in.
@@ -60,16 +63,18 @@ func _ready() -> void:
 ## chamber sits on the same shaft the FALL and CLIMB sections run through, so
 ## it gets the same fire below and the same daylight above.
 func _build_deeps() -> void:
-	for spec in [[-78.0, Color8(255, 158, 56), Color8(191, 46, 15), 1.0],
-			[CEILING + 88.0, Color8(214, 238, 255), Color8(96, 132, 168), 0.8]]:
+	# far enough out that a launch down the well is long over before the
+	# chamber (and these with it) is hidden — otherwise you fly through them
+	for spec in [[-165.0, Color8(255, 158, 56), Color8(191, 46, 15), 1.0],
+			[CEILING + 175.0, Color8(214, 238, 255), Color8(96, 132, 168), 0.8]]:
 		var mat := ShaderMaterial.new()
 		mat.shader = load("res://shaders/furnace.gdshader")
 		mat.set_shader_parameter("core_color", spec[1])
 		mat.set_shader_parameter("edge_color", spec[2])
 		mat.set_shader_parameter("strength", spec[3])
 		var disc := CylinderMesh.new()
-		disc.top_radius = WELL_R * 0.95
-		disc.bottom_radius = WELL_R * 0.95
+		disc.top_radius = WELL_R * 1.9
+		disc.bottom_radius = WELL_R * 1.9
 		disc.height = 0.1
 		disc.radial_segments = SEGMENTS
 		var mi := MeshInstance3D.new()
@@ -233,14 +238,20 @@ func _build_services() -> void:
 				var w := rng.randf_range(0.3, 0.8)
 				_box(st, base + off, Vector3(w, CEILING, w))
 
-	# gantries over the well, high up, so the roof is not an empty lid
+	# Gantries over the well — as two cantilevers with the middle left out.
+	# A full span crosses the column the player falls down, and the camera
+	# flies straight through the beam and its light strip.
+	var gap: float = Tuning.SHAFT_LIMIT + 4.0
 	for i in 2:
 		var angle := PI * 0.5 * float(i) + 0.4
 		var basis := Basis(Vector3.UP, -angle)
-		var span := HALF * 2.0 - 4.0
-		_box(st, Vector3(0, CEILING - 5.0, 0), Vector3(2.4, 0.4, span), basis)
-		_box(st, Vector3(0, CEILING - 4.0, 0), Vector3(0.3, 2.0, span), basis)
-		_box(glow, Vector3(0, CEILING - 5.4, 0), Vector3(0.5, 0.12, span * 0.8), basis)
+		var reach: float = HALF - 2.0 - gap
+		for side in [-1.0, 1.0]:
+			var mid: float = side * (gap + reach * 0.5)
+			var at := basis * Vector3(0, CEILING - 5.0, mid)
+			_box(st, at, Vector3(2.4, 0.4, reach), basis)
+			_box(st, at + Vector3(0, 1.0, 0), Vector3(0.3, 2.0, reach), basis)
+			_box(glow, at - Vector3(0, 0.4, 0), Vector3(0.5, 0.12, reach * 0.85), basis)
 
 	# lamps around the well rim: the ring of light you hover inside
 	for i in 16:
@@ -281,8 +292,8 @@ func _build_stubs() -> void:
 			# an undressed tube reads as a fog-filled hole, not as a way out
 			var sign := signf(dir.y)
 			var base: float = 0.0 if sign < 0.0 else CEILING
-			for ring_i in 2:
-				var ry: float = base + sign * (8.0 + 11.0 * float(ring_i))
+			for ring_i in 5:
+				var ry: float = base + sign * (9.0 + 13.0 * float(ring_i))
 				_ring(dressing, WELL_R - 4.0, WELL_R, ry, 0.35, 0.0, TAU)
 				_ring(dressing, WELL_R - 4.06, WELL_R - 3.94, ry + 0.8, 0.1, 0.0, TAU)
 				for k in 14:
@@ -330,7 +341,7 @@ func _build_stubs() -> void:
 					st.set_uv(Vector2(quad[k].x + quad[k].z, quad[k].y))
 					st.add_vertex(quad[k])
 			# lamps down the sides of the stub
-			for k in 3:
+			for k in 8:
 				var lz := HALF + 6.0 + 8.0 * float(k)
 				for side in [-1.0, 1.0]:
 					_box(lights, basis * Vector3(side * (DOOR_W - 0.8), DOOR_H - 1.2, lz),

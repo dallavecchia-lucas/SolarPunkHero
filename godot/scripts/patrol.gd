@@ -26,13 +26,16 @@ func _ready() -> void:
 	reset()
 
 
-## Scatter the pool back down the corridor and clear the meter.
-func reset() -> void:
+## Scatter the pool back down the corridor and clear the meter. `from_z` is
+## the camera's position in the hall's space, because the camera travels now:
+## sentinels hold station in the world and are passed, rather than being slid
+## backwards past a camera that never moves.
+func reset(from_z: float = 0.0) -> void:
 	detection = 0.0
 	spotted = false
 	# the first unit sits well down the corridor: a sentinel 28 m from the
 	# start line is on top of you three seconds into the run
-	var z := -60.0
+	var z := from_z - 60.0
 	for unit in _units:
 		unit.reset(z, _rng)
 		z -= _rng.randf_range(30.0, 46.0)
@@ -41,12 +44,12 @@ func reset() -> void:
 
 ## Advance the patrol and fold every cone the player is standing in into one
 ## detection meter. Returns true on the frame the player is first spotted.
-func step(delta: float, advanced: float, player_pos: Vector3) -> bool:
+func step(delta: float, cam_z: float, player_pos: Vector3) -> bool:
 	var seen := 0.0
 	for unit in _units:
-		unit.step(delta, advanced)
-		if unit.position.z > CULL_BEHIND:
-			var furthest := 0.0
+		unit.step(delta, 0.0)
+		if unit.position.z > cam_z + CULL_BEHIND:
+			var furthest := cam_z
 			for other in _units:
 				furthest = minf(furthest, other.position.z)
 			unit.reset(furthest - _rng.randf_range(30.0, 46.0), _rng)
