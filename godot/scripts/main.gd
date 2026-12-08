@@ -31,7 +31,7 @@ enum Mode { FLAT, CLIMB, FALL }
 const GATE_DISTANCE_FLAT := 145.0
 const GATE_DISTANCE_SHAFT := 125.0
 const SLOW_FROM := 70.0         ## where the run starts winding down
-const SLOWEST := 0.16           ## speed multiplier at the chamber threshold
+const SLOWEST := 0.11           ## speed multiplier at the chamber threshold
 const LAUNCH_SPEED := 1.7
 const TURN_TIME := 1.5          ## seconds to swing onto the new heading
 const BLEND_TIME := 1.6         ## seconds to crossfade the palette
@@ -64,6 +64,8 @@ var boost_cd := 0.0
 var grid_boost := 0.0
 
 var hub_timer := 0.0
+var vaulted := false            ## has the entry flourish been thrown yet
+var hover_spin := 0.0           ## slow weightless turn while suspended
 ## Free-look is kept as a basis, not as yaw/pitch angles. Euler angles have a
 ## pole straight up and straight down — exactly where the shaft exits are —
 ## and near it a small yaw swings the whole image around the view axis, which
@@ -88,6 +90,7 @@ var _shafts: Array[Shaft] = []
 var _hall_i := 0
 var _shaft_i := 0
 var _old_tube: Node3D = null
+var face_tube := {}             ## face index -> the tube waiting behind it
 var _runner: Runner
 var _hub: Hub
 var _hud: Hud
@@ -123,12 +126,16 @@ func _ready() -> void:
 	_camera.far = 320.0
 	add_child(_camera)
 
-	# two of each: the one you are in, and the one you are leaving for
-	for i in 2:
+	# Three halls and two shafts. Every doorway of a crossing opens onto a real
+	# tube, placed while the chamber is still beyond the fog, so there is no
+	# preview to fly down and no buffer between the two spaces. Any face left
+	# without an instance to spare is shut with a bulkhead instead.
+	for i in 3:
 		var hall := Corridor.new()
 		hall.visible = i == 0
 		add_child(hall)
 		_halls.append(hall)
+	for i in 2:
 		var shaft := Shaft.new()
 		shaft.visible = false
 		add_child(shaft)
@@ -302,6 +309,12 @@ func _travel(delta: float) -> void:
 	_runner.step(delta, speed)
 	_camera.fov = lerpf(_camera.fov, 82.0 if boosting else 70.0, clampf(delta * 6.0, 0.0, 1.0))
 
+	# vault in as the doorway passes: the runner tumbles through it with the
+	# wings stowed, then opens them as they come to rest over the well
+	if phase == Phase.APPROACH and not vaulted and _distance_to_hub() < Hub.HALF + 22.0:
+		vaulted = true
+		_runner.flourish("Run_Jump_and_Roll", 0.42, Runner.Pose.ASCEND)
+
 	if phase == Phase.APPROACH:
 		var k := clampf(delta * 0.5, 0.0, 1.0)
 		_env.fog_depth_end = lerpf(_env.fog_depth_end, HUB_FOG, k)
@@ -325,8 +338,9 @@ func _travel_hall(delta: float, advanced: float) -> void:
 	hall.track(-travelled, grid_boost)
 	_place_in_tube(hall, Vector3(camera_x, Tuning.CAM_Y, -travelled),
 		Vector3(0, 0, -(player_x - camera_x) * 0.08))
+	var lead: float = Runner.AHEAD * (0.72 if phase == Phase.APPROACH else 1.0)
 	_runner.global_transform = Transform3D(hall.global_basis,
-		hall.to_global(Vector3(player_x, 0.0, -travelled - Runner.AHEAD)))
+		hall.to_global(Vector3(player_x, 0.0, -travelled - lead)))
 
 	if phase != Phase.APPROACH \
 			and _patrol.step(delta, -travelled, _runner.global_position + Vector3(0, 1, 0)):
@@ -382,6 +396,7 @@ func _shake_offset() -> Vector3:
 ## both it and the newly-capped end of this tube appear inside the fog.
 func _open_crossing() -> void:
 	phase = Phase.APPROACH
+	vaulted = false
 	var forward := -_camera.global_basis.z
 	var reach := GATE_DISTANCE_FLAT if mode == Mode.FLAT else GATE_DISTANCE_SHAFT
 	var centre := _camera.global_position + forward * reach
@@ -392,7 +407,9 @@ func _open_crossing() -> void:
 
 	_hub.global_position = centre
 	_hub.visible = true
-	_hub.roll(_entry_face(forward), variant)
+	var entry := _entry_face(forward)
+	_hub.roll(entry, variant)
+	_open_exits(entry, centre)
 
 	# Cap the tube we are in at the chamber wall, or it follows the camera
 	# straight through the intersection and hides it.
@@ -405,6 +422,58 @@ func _open_crossing() -> void:
 		var face_y: float = shaft.to_local(centre).y + \
 			(0.0 if mode == Mode.CLIMB else Hub.CEILING)
 		shaft.clamp_range(shaft.to_local(_camera.global_position).y, face_y)
+
+
+## Hand out the spare tube instances to the crossing's doorways and put them
+## where they belong — at the wall, running away from the room. This happens
+## 145 m out, where none of it can be seen appearing.
+func _open_exits(entry: int, centre: Vector3) -> void:
+	var busy := {_tube(): true}
+	face_tube.clear()
+	face_tube[entry] = _tube()
+	_hub.set_sealed(entry, false)
+
+	for i in Hub.FACES.size():
+		if i == entry:
+			continue
+		var dir: Vector3 = Hub.FACES[i]["dir"]
+		var tube: Node3D = null
+		if absf(dir.y) > 0.5:
+			for shaft in _shafts:
+				if not busy.has(shaft):
+					tube = shaft
+					break
+		else:
+			for hall in _halls:
+				if not busy.has(hall):
+					tube = hall
+					break
+		if tube == null:
+			_hub.set_sealed(i, true)      # nothing to spare: that door is shut
+			continue
+		busy[tube] = true
+		face_tube[i] = tube
+		_hub.set_sealed(i, false)
+		_place_tube(tube, dir, centre, _hub.exit_variants[i])
+
+
+func _place_tube(tube: Node3D, dir: Vector3, centre: Vector3, variant_index: int) -> void:
+	if tube is Corridor:
+		var hall := tube as Corridor
+		hall.set_variant(variant_index)
+		var origin := centre + dir * Hub.HALF
+		origin.y = centre.y
+		hall.global_transform = Transform3D(Basis.looking_at(dir, Vector3.UP), origin)
+		hall.clamp_range(0.0, -Corridor.LENGTH)
+		hall.visible = true
+	else:
+		var shaft := tube as Shaft
+		shaft.set_variant(variant_index)
+		var top := dir.y > 0.0
+		shaft.global_transform = Transform3D(Basis.IDENTITY,
+			centre + Vector3(0, Hub.CEILING if top else 0.0, 0))
+		shaft.clamp_range(0.0, Shaft.HEIGHT * (0.5 if top else -0.5))
+		shaft.visible = true
 
 
 func _entry_face(forward: Vector3) -> int:
@@ -445,8 +514,10 @@ func aim_at(dir: Vector3, weight: float) -> void:
 func _enter_hub() -> void:
 	phase = Phase.HUB
 	hub_timer = Tuning.HUB_TIMER
+	hover_spin = 0.0
 	hub_basis = _camera.global_basis          # carries the arrival heading
-	_runner.set_pose(Runner.Pose.ASCEND)      # blended, not snapped
+	if not vaulted:
+		_runner.set_pose(Runner.Pose.ASCEND)  # blended, not snapped
 
 
 func _hover(delta: float) -> void:
@@ -461,8 +532,11 @@ func _hover(delta: float) -> void:
 	_camera.global_transform = Transform3D(basis, pos + _shake_offset())
 	_hub.aim(-basis.z)
 
-	_runner.global_transform = Transform3D(basis * Basis(Vector3.RIGHT, _runner.tilt()),
-		pos + (-basis.z) * Runner.AHEAD)
+	# a slow turn on the spot: suspended over the well, not standing in the air
+	hover_spin += delta * 0.33
+	_runner.global_transform = Transform3D(
+		basis * Basis(Vector3.UP, hover_spin) * Basis(Vector3.RIGHT, _runner.tilt()),
+		pos + (-basis.z) * Runner.AHEAD * 0.78 + basis * Vector3(0, -0.35, 0))
 	_runner.step(delta, Tuning.BASE_SPEED * 0.3)
 	var fk := clampf(delta * 0.8, 0.0, 1.0)
 	_env.fog_depth_end = lerpf(_env.fog_depth_end, HUB_FOG, fk)
@@ -497,39 +571,23 @@ func _try_commit() -> void:
 	var next_mode: int = Mode.FLAT if absf(dir.y) < 0.5 else \
 		(Mode.CLIMB if dir.y > 0.0 else Mode.FALL)
 	_old_tube = _tube()
-	_place_destination(dir, next_mode)
 	mode = next_mode
+	# the tube behind this doorway has been standing there since the approach;
+	# committing only decides which one we are now in
+	var chosen: Node3D = face_tube[chosen_exit]
+	if chosen is Corridor:
+		_hall_i = _halls.find(chosen)
+		player_x = 0.0
+		camera_x = 0.0
+		_patrol.global_transform = chosen.global_transform
+		_patrol.reset(0.0)
+	else:
+		_shaft_i = _shafts.find(chosen)
+		cross = Vector2.ZERO
+		cam_cross = Vector2.ZERO
 	_start_blend(_hub.exit_variants[chosen_exit])
 	_runner.set_pose(Runner.Pose.RUN if mode == Mode.FLAT else
 		(Runner.Pose.ASCEND if mode == Mode.CLIMB else Runner.Pose.SKYDIVE))
-
-
-func _place_destination(dir: Vector3, next_mode: int) -> void:
-	if next_mode == Mode.FLAT:
-		_hall_i = 1 - _hall_i if _old_tube is Corridor else _hall_i
-		var hall := _hall()
-		hall.set_variant(_hub.exit_variants[chosen_exit])
-		var origin := _hub.global_position + dir * (Hub.HALF + Hub.STUB)
-		origin.y = _hub.global_position.y
-		hall.global_transform = Transform3D(Basis.looking_at(dir, Vector3.UP), origin)
-		hall.clamp_range(0.0, -Corridor.LENGTH)
-		hall.visible = true
-		player_x = 0.0
-		camera_x = 0.0
-		_patrol.global_transform = hall.global_transform
-		_patrol.reset(0.0)
-	else:
-		_shaft_i = 1 - _shaft_i if _old_tube is Shaft else _shaft_i
-		var shaft := _shaft()
-		shaft.set_variant(_hub.exit_variants[chosen_exit])
-		var top := dir.y > 0.0
-		var from_y: float = (Hub.CEILING + Hub.STUB) if top else -Hub.STUB
-		shaft.global_transform = Transform3D(Basis.IDENTITY,
-			_hub.global_position + Vector3(0, from_y, 0))
-		shaft.clamp_range(0.0, Shaft.HEIGHT * (0.5 if top else -0.5))
-		shaft.visible = true
-		cross = Vector2.ZERO
-		cam_cross = Vector2.ZERO
 
 
 ## The grapple throw. The heading swings onto the new tube over TURN_TIME —
@@ -579,16 +637,22 @@ func _launch(delta: float) -> void:
 	# Hand back to the normal run once we are properly inside the new tube and
 	# the turn has finished. Everything that disappears does so behind us.
 	var out := (pos - _hub.global_position).dot(dir)
-	if out > Hub.HALF + Hub.STUB + 25.0 and turn >= 1.0:
+	if out > Hub.HALF + 30.0 and turn >= 1.0:
 		_finish_commit()
 
 
 func _finish_commit() -> void:
 	phase = Phase.RUN
 	_hub.visible = false
-	if _old_tube != null:
-		_old_tube.visible = false
-		_old_tube = null
+	_old_tube = null
+	# every tube that was waiting behind a doorway goes away now that the
+	# chamber is behind us, including the one we arrived by
+	var keep: Node3D = _tube()
+	for hall in _halls:
+		hall.visible = hall == keep
+	for shaft in _shafts:
+		shaft.visible = shaft == keep
+	face_tube.clear()
 	if mode == Mode.FLAT:
 		_hall().release()
 	else:
@@ -632,6 +696,7 @@ func _restart() -> void:
 	for shaft in _shafts:
 		shaft.visible = false
 		shaft.release()
+	face_tube.clear()
 	for i in _halls.size():
 		_halls[i].global_transform = Transform3D.IDENTITY
 		_halls[i].release()

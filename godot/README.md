@@ -112,6 +112,24 @@ a full circuit, a broken arc, a thin catwalk set back with square landings
 hung off it, and a short arc with cantilevered platforms reaching into the
 well.
 
+### Arriving
+
+Each doorway of a crossing opens onto the REAL tube that lies behind it, not
+onto a preview. The instances — three halls and two shafts — are handed out
+to the faces during the approach, 145 m out where none of them can be seen
+appearing, and each is placed at its wall running away from the room. So
+where a hall ends, the intersection begins: there is no passage between the
+two to fly down.
+
+A face with no instance to spare is **shut** with a bulkhead rather than left
+as a hole, and aiming skips it. That is what pays for the rule above: five
+open exits would need five tubes standing by.
+
+The entry is a vault. Crossing the threshold throws `Run_Jump_and_Roll` at
+0.42 speed with the wings stowed; they open as the runner comes to rest, and
+the run winds down to a ninth of its speed. Suspended over the well, the
+runner turns slowly on the spot while you choose.
+
 **Bridges** are the one thing that cannot simply span the shaft: a
 full-diameter deck would run straight through the diver. They are dealt as
 either a chord passing outside the flight path, or a broken span whose middle

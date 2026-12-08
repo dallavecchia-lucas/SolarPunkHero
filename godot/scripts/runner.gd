@@ -64,6 +64,8 @@ const POSE_BLEND := 0.55   ## seconds to open or stow the wings
 var pose: int = Pose.RUN
 var _blend := 1.0          ## 0 = still in the old pose, 1 = fully in `pose`
 var _mesh_swapped := true
+var _flourish := ""        ## a one-shot clip that owns the body while it runs
+var _flourish_t := 0.0
 var _skeleton: Skeleton3D
 var _anim: AnimationPlayer
 var _stowed: MeshInstance3D
@@ -97,12 +99,31 @@ func _ready() -> void:
 	set_pose(Pose.RUN)
 
 
+## Throw a one-shot acrobatic clip — the vault into an intersection. It owns
+## the skeleton until it finishes, then hands over to `after`, wings opening
+## as the runner settles.
+func flourish(clip: String, speed: float, after: int) -> void:
+	if _anim == null or not _anim.has_animation(clip):
+		set_pose(after)
+		return
+	_flourish = clip
+	_flourish_t = 0.0
+	pose = after
+	_blend = 0.0
+	_mesh_swapped = false
+	_stowed.visible = true          # tumble with the wings stowed...
+	_wings.visible = false
+	_anim.play(clip)
+	_anim.speed_scale = speed
+
+
 ## Change pose. Blended over POSE_BLEND seconds unless `now` is set, because a
 ## pose that snaps in one frame is exactly the kind of jump that makes a
 ## transition read as a cut.
 func set_pose(next: int, now: bool = false) -> void:
 	if next == pose and not now:
 		return
+	_flourish = ""
 	pose = next
 	_blend = 1.0 if now else 0.0
 	_mesh_swapped = false
@@ -132,6 +153,19 @@ func tilt() -> float:
 
 func step(delta: float, speed: float) -> void:
 	_t += delta
+
+	# the flourish runs the body outright; when it ends the pose blend takes
+	# over from wherever the animation left the bones, so there is no snap
+	if _flourish != "":
+		_flourish_t += delta
+		var clip := _anim.get_animation(_flourish)
+		if _anim.current_animation != _flourish \
+				or _flourish_t >= clip.length / maxf(0.01, _anim.speed_scale):
+			_flourish = ""
+			_anim.play("Running")
+			_anim.speed_scale = 1.0
+		else:
+			return
 	if _blend < 1.0:
 		_blend = minf(1.0, _blend + delta / POSE_BLEND)
 		# swap the mesh at the half-way point, where the silhouette is closest

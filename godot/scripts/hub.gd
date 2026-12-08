@@ -23,10 +23,10 @@ const WELL_R := Tuning.SHAFT_WELL
 const DOOR_W := Tuning.TUN_HW         ## half-width of a hall doorway
 const DOOR_H := Tuning.CAM_Y + Tuning.TUN_CEIL
 const HOVER_Y := 7.0          ## where the camera comes to rest over the well
-## Long on purpose. The real tube is placed at the far end of this, so it has
-## to appear beyond the fog — otherwise it pops into existence in plain view
-## the moment you commit.
-const STUB := 70.0
+## The doorways open straight onto real tubes now, placed while the chamber is
+## still beyond the fog. Nothing is previewed and there is no passage to cross
+## between the two: where the hall ends, the intersection begins.
+const STUB := 0.0
 const SEGMENTS := 36
 
 ## The six faces, in chamber space. One of them is where you came in.
@@ -45,8 +45,8 @@ var locked := -1
 
 var _mats := {}
 var _glow_mat: StandardMaterial3D
-var _stub_mats := {}
-var _stubs := {}
+var _bulkheads := {}
+var _sealed := {}
 var _lamps: Array[OmniLight3D] = []
 
 
@@ -58,7 +58,7 @@ func _ready() -> void:
 	_build_services()
 	_build_detail()
 	_build_lights()
-	_build_stubs()
+	_build_bulkheads()
 	_build_deeps()
 
 
@@ -549,110 +549,59 @@ func _detail_ceiling(parts: Dictionary, rng: RandomNumberGenerator) -> void:
 		_box_at(glow, a, r, CEILING - drop - 0.3, Vector3(1.1, 0.4, 1.1))
 
 
-# ---- exit stubs -------------------------------------------------------------
-## Each doorway opens onto a real piece of tube, tinted with the variant that
-## lies that way. Previously these were painted rectangles; now you are looking
-## down an actual passage, and the one you pick simply continues.
-func _build_stubs() -> void:
+# ---- bulkheads --------------------------------------------------------------
+## A face with no tube behind it is shut, not left as a hole. Four plated
+## leaves with a lit frame — a door that was never opened rather than a gap.
+func _build_bulkheads() -> void:
 	for i in FACES.size():
 		var face: Dictionary = FACES[i]
 		var dir: Vector3 = face["dir"]
 		var holder := Node3D.new()
+		holder.visible = false
 		add_child(holder)
-		_stubs[i] = holder
-
-		var mat := _textured("factory_wall", 0.42, false)
-		mat.emission_energy_multiplier = 0.4
-		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		_stub_mats[i] = mat
+		_bulkheads[i] = holder
 
 		var st := SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var dressing := SurfaceTool.new()
-		dressing.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var lights := SurfaceTool.new()
-		lights.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var glow := SurfaceTool.new()
+		glow.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 		if absf(dir.y) > 0.5:
-			# a length of shaft above or below the chamber, dressed like one:
-			# an undressed tube reads as a fog-filled hole, not as a way out
-			var sign := signf(dir.y)
-			var base: float = 0.0 if sign < 0.0 else CEILING
-			for ring_i in 5:
-				var ry: float = base + sign * (9.0 + 13.0 * float(ring_i))
-				_ring(dressing, WELL_R - 4.0, WELL_R, ry, 0.35, 0.0, TAU)
-				_ring(dressing, WELL_R - 4.06, WELL_R - 3.94, ry + 0.8, 0.1, 0.0, TAU)
-				for k in 14:
-					var a := TAU * float(k) / 14.0
-					_box_at(dressing, a, WELL_R - 4.0, ry + 0.6,
-						Vector3(0.12, 1.2, 0.12))
-					if k % 3 == 0:
-						_box_at(lights, a, WELL_R - 3.4, ry + 1.3,
-							Vector3(0.26, 0.26, 0.26))
-				for k in 8:
-					var a := TAU * float(k) / 8.0
-					_box_at(dressing, a, WELL_R - 0.8, base + sign * STUB * 0.5,
-						Vector3(0.5, STUB, 0.5))
-			for seg in SEGMENTS:
-				var a0 := TAU * float(seg) / SEGMENTS
-				var a1 := TAU * float(seg + 1) / SEGMENTS
-				var y0: float = 0.0 if sign < 0.0 else CEILING
-				var y1: float = y0 + sign * STUB
-				var p0 := Vector2(cos(a0), sin(a0)) * WELL_R
-				var p1 := Vector2(cos(a1), sin(a1)) * WELL_R
-				var quad := [
-					Vector3(p0.x, y0, p0.y), Vector3(p1.x, y0, p1.y),
-					Vector3(p1.x, y1, p1.y), Vector3(p0.x, y1, p0.y),
-				]
-				for k in [0, 2, 1, 0, 3, 2]:
-					st.set_uv(Vector2(quad[k].x + quad[k].z, quad[k].y))
-					st.add_vertex(quad[k])
-		else:
-			# a length of hall beyond the doorway
-			var basis := Basis.looking_at(-dir, Vector3.UP)
-			var z0 := HALF
-			var z1 := HALF + STUB
-			var corners := [
-				Vector3(-DOOR_W, 0.0, 0.0), Vector3(DOOR_W, 0.0, 0.0),
-				Vector3(DOOR_W, DOOR_H, 0.0), Vector3(-DOOR_W, DOOR_H, 0.0),
-			]
-			for c in 4:
-				var a: Vector3 = corners[c]
-				var b: Vector3 = corners[(c + 1) % 4]
-				var quad := [
-					basis * Vector3(a.x, a.y, z0), basis * Vector3(b.x, b.y, z0),
-					basis * Vector3(b.x, b.y, z1), basis * Vector3(a.x, a.y, z1),
-				]
-				for k in [0, 1, 2, 0, 2, 3]:
-					st.set_uv(Vector2(quad[k].x + quad[k].z, quad[k].y))
-					st.add_vertex(quad[k])
-			# lamps down the sides of the stub
+			var y: float = 0.2 if dir.y < 0.0 else CEILING - 0.2
+			_ring(st, 0.0, WELL_R, y, 0.5, 0.0, TAU)
 			for k in 8:
-				var lz := HALF + 6.0 + 8.0 * float(k)
-				for side in [-1.0, 1.0]:
-					_box(lights, basis * Vector3(side * (DOOR_W - 0.8), DOOR_H - 1.2, lz),
-						Vector3(0.3, 0.3, 2.2), basis)
+				var a := TAU * float(k) / 8.0
+				_ring(st, WELL_R * 0.3, WELL_R * 0.95, y + 0.35, 0.3, a, a + 0.26)
+				_box_at(glow, a, WELL_R * 0.62, y + 0.6, Vector3(0.8, 0.14, 0.8))
+		else:
+			var basis := Basis.looking_at(-dir, Vector3.UP)
+			for side in [-1.0, 1.0]:
+				_box(st, basis * Vector3(side * DOOR_W * 0.5, DOOR_H * 0.5, HALF - 1.2),
+					Vector3(DOOR_W, DOOR_H, 0.8), basis)
+				for k in 5:
+					_box(st, basis * Vector3(side * DOOR_W * 0.5,
+						2.0 + 3.8 * float(k), HALF - 1.7), Vector3(DOOR_W - 0.6, 0.5, 0.4), basis)
+			_box(glow, basis * Vector3(0, 1.2, HALF - 1.8), Vector3(DOOR_W * 1.6, 0.3, 0.3), basis)
+			_box(glow, basis * Vector3(0, DOOR_H - 1.2, HALF - 1.8),
+				Vector3(DOOR_W * 1.6, 0.3, 0.3), basis)
 
 		st.generate_normals()
 		var mi := MeshInstance3D.new()
 		mi.mesh = st.commit()
-		mi.material_override = mat
+		mi.material_override = _mats["plate"]
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		holder.add_child(mi)
+		glow.generate_normals()
+		var gi := MeshInstance3D.new()
+		gi.mesh = glow.commit()
+		gi.material_override = _glow_mat
+		gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		holder.add_child(gi)
 
-		dressing.generate_normals()
-		var dress_mi := MeshInstance3D.new()
-		dress_mi.mesh = dressing.commit()
-		dress_mi.material_override = _mats["struct"]
-		dress_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		holder.add_child(dress_mi)
 
-		lights.generate_normals()
-		var light_mi := MeshInstance3D.new()
-		light_mi.mesh = lights.commit()
-		light_mi.material_override = _glow_mat
-		light_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		holder.add_child(light_mi)
+func set_sealed(face: int, sealed: bool) -> void:
+	_bulkheads[face].visible = sealed
+	_sealed[face] = sealed
 
 
 # ---- state ------------------------------------------------------------------
@@ -688,9 +637,6 @@ func roll(entry: int, current_variant: int) -> void:
 		else:
 			exit_variants[i] = pool[n % pool.size()]
 			n += 1
-		var v: Dictionary = Tuning.VARIANTS[exit_variants[i]]
-		_stub_mats[i].albedo_color = (v["wall"] as Color).lerp(Color.BLACK, 0.25) * 0.8
-		_stub_mats[i].emission = v["dark"]
 
 
 ## Which exit the player is looking at, or -1. The entry is excluded: you
@@ -699,7 +645,7 @@ func aim(look_dir: Vector3) -> int:
 	var best := -1
 	var best_dot := -1.0
 	for i in FACES.size():
-		if i == entry_face:
+		if i == entry_face or _sealed.get(i, false):
 			continue
 		var d: float = look_dir.dot(FACES[i]["dir"])
 		if d > best_dot:
