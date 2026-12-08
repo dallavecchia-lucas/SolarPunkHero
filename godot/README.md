@@ -162,6 +162,36 @@ there. Each of the other five doorways opens onto a real stub of the tube that
 lies that way, dressed and tinted with its own variant, and the one you pick
 simply continues into the full section.
 
+### Why the chamber looked empty
+
+The first fill-out pass added columns, plant, crates, catwalks and hanging
+lamps, and changed almost nothing on screen. The reason was not the geometry:
+**the room was being eaten by fog.** The chamber is 60 m across and the hall's
+fog saturates at 72 m, so the far half dissolved into a flat grey field that no
+amount of detail could show through. Two further points, found the same way:
+
+- the fog colour was mixed 30% toward the lamp colour, which made it *lighter*
+  than the walls — distance brightened instead of receding, which is what read
+  as a grey void. It is 18% now.
+- inside the chamber the fog start pulls back to 45 m, so the near half of the
+  room is clear air.
+
+The fog opens as you approach and closes again as you leave, both slowly
+enough to read as the room emerging rather than as a setting being changed.
+It stops at 115 m, not further: the exit stubs are 70 m long and their far
+ends must stay in cloud, because that is where the real tube is placed.
+
+Everything in the chamber obeys one rule about WHERE it may go: the player
+flies through this room, so the well column down the middle and the four
+doorway lanes stay clear (`_in_lane`). All the plant lives in the corners
+between them, or high enough overhead to pass under — which is also why the
+roof gantries are cantilevers with their middles left out.
+
+Seven real lamps light it, rather than ambient alone: one over the plant in
+each corner, a warm one welling up out of the shaft, and two cool ones under
+the roof. The walls are kept deliberately dark — they are the biggest surface
+in the room, and at mid-grey the lamps have nothing to model.
+
 ### Nothing may change in a single frame
 
 The geometry was the easy half. What made early builds read as "blinking and

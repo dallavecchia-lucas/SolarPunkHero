@@ -36,6 +36,15 @@ const LAUNCH_SPEED := 1.7
 const TURN_TIME := 1.5          ## seconds to swing onto the new heading
 const BLEND_TIME := 1.6         ## seconds to crossfade the palette
 const CRASH_DUR := 1.15
+## The chamber is 60 m across and the hall's fog saturates at 72 m, which
+## dissolves the far half of the room into flat grey — no amount of detail in
+## there can be seen. The fog opens up as you arrive and closes again as you
+## leave, both slowly enough to read as the room emerging rather than as a
+## setting being changed.
+## 115 m: enough to clear the 60 m room, not so much that the 70 m exit stubs
+## stop fading — their far ends must stay in cloud, because that is where the
+## real tube is placed.
+const HUB_FOG := 115.0
 
 var phase: int = Phase.RUN
 var mode: int = Mode.FLAT
@@ -70,6 +79,7 @@ var spotted := false
 var blend_t := 1.0              ## palette crossfade, 0 at a commit
 var blend_from := {}
 var fog_from := 0.0
+var fog_begin_from := 0.0
 var ambient_from := 0.0
 
 var _camera: Camera3D
@@ -186,8 +196,9 @@ func _blend_palette(delta: float) -> void:
 	var dark: Color = (blend_from["dark"] as Color).lerp(to["dark"], k)
 	var strip: Color = (blend_from["strip"] as Color).lerp(to["strip"], k)
 	_env.background_color = dark
-	_env.fog_light_color = dark.lerp(strip, 0.30)
+	_env.fog_light_color = dark.lerp(strip, 0.18)
 	_env.fog_depth_end = lerpf(fog_from, _fog_for(mode), k)
+	_env.fog_depth_begin = lerpf(fog_begin_from, 10.0, k)
 	_env.ambient_light_energy = lerpf(ambient_from, _ambient_for(mode), k)
 
 
@@ -196,8 +207,9 @@ func _blend_palette(delta: float) -> void:
 func _apply_palette_now(index: int, m: int) -> void:
 	var v: Dictionary = Tuning.VARIANTS[index]
 	_env.background_color = v["dark"]
-	_env.fog_light_color = (v["dark"] as Color).lerp(v["strip"], 0.30)
+	_env.fog_light_color = (v["dark"] as Color).lerp(v["strip"], 0.18)
 	_env.fog_depth_end = _fog_for(m)
+	_env.fog_depth_begin = 10.0
 	_env.ambient_light_energy = _ambient_for(m)
 	blend_from = v
 	blend_t = 1.0
@@ -217,6 +229,7 @@ func _start_blend(to_variant: int) -> void:
 	# twice, which darkens the whole room in a single frame
 	blend_from = Tuning.VARIANTS[variant]
 	fog_from = _env.fog_depth_end
+	fog_begin_from = _env.fog_depth_begin
 	ambient_from = _env.ambient_light_energy
 	variant = to_variant
 	blend_t = 0.0
@@ -288,6 +301,12 @@ func _travel(delta: float) -> void:
 
 	_runner.step(delta, speed)
 	_camera.fov = lerpf(_camera.fov, 82.0 if boosting else 70.0, clampf(delta * 6.0, 0.0, 1.0))
+
+	if phase == Phase.APPROACH:
+		var k := clampf(delta * 0.5, 0.0, 1.0)
+		_env.fog_depth_end = lerpf(_env.fog_depth_end, HUB_FOG, k)
+		# and push the haze back, so the near half of the room is clear air
+		_env.fog_depth_begin = lerpf(_env.fog_depth_begin, 45.0, k)
 
 	if phase == Phase.RUN and distance >= next_gate:
 		_open_crossing()
@@ -445,6 +464,9 @@ func _hover(delta: float) -> void:
 	_runner.global_transform = Transform3D(basis * Basis(Vector3.RIGHT, _runner.tilt()),
 		pos + (-basis.z) * Runner.AHEAD)
 	_runner.step(delta, Tuning.BASE_SPEED * 0.3)
+	var fk := clampf(delta * 0.8, 0.0, 1.0)
+	_env.fog_depth_end = lerpf(_env.fog_depth_end, HUB_FOG, fk)
+	_env.fog_depth_begin = lerpf(_env.fog_depth_begin, 45.0, fk)
 	_track_current(pos)
 
 	hub_timer -= delta

@@ -47,6 +47,7 @@ var _mats := {}
 var _glow_mat: StandardMaterial3D
 var _stub_mats := {}
 var _stubs := {}
+var _lamps: Array[OmniLight3D] = []
 
 
 func _ready() -> void:
@@ -55,6 +56,8 @@ func _ready() -> void:
 	_build_walls()
 	_build_galleries()
 	_build_services()
+	_build_detail()
+	_build_lights()
 	_build_stubs()
 	_build_deeps()
 
@@ -90,7 +93,8 @@ func _build_materials() -> void:
 	_mats["struct"] = _textured("rusty_metal", 0.5, true)
 	_mats["walk"] = _textured("metal_grate_rusty", 1.1, false)
 	_mats["plate"] = _textured("metal_plate", 0.8, false)
-	_mats["wall"] = _textured("factory_wall", 0.42, false)
+	_mats["wall"] = _textured("factory_wall", 0.8, false)
+	_mats["crate"] = _textured("container_side", 0.5, false)
 	_glow_mat = StandardMaterial3D.new()
 	_glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
@@ -112,7 +116,7 @@ func _textured(asset: String, scale: float, with_rough: bool) -> StandardMateria
 	# same reason as the shafts: the key light is from above, and half of this
 	# room is read from underneath
 	mat.emission_enabled = true
-	mat.emission_energy_multiplier = 0.28
+	mat.emission_energy_multiplier = 0.42
 	return mat
 
 
@@ -263,6 +267,288 @@ func _build_services() -> void:
 	_commit(glow, _glow_mat)
 
 
+## Real lamps, not just ambient. The chamber is the one place the player stops
+## moving and looks around, and a flat ambient wash makes a 60 m room read as a
+## grey shed. Seven lights: one in each corner over the plant, a warm one
+## welling up out of the shaft, and two cool ones under the roof.
+func _build_lights() -> void:
+	for corner in CORNERS:
+		var lamp := OmniLight3D.new()
+		lamp.position = Vector3(cos(corner) * 23.0, 9.0, sin(corner) * 23.0)
+		lamp.light_color = Color8(255, 188, 120)
+		lamp.light_energy = 3.2
+		lamp.omni_range = 30.0
+		lamp.shadow_enabled = false
+		add_child(lamp)
+		_lamps.append(lamp)
+
+	var well := OmniLight3D.new()
+	well.position = Vector3(0, -7.0, 0)
+	well.light_color = Color8(255, 150, 70)
+	well.light_energy = 5.0
+	well.omni_range = 46.0
+	well.shadow_enabled = false
+	add_child(well)
+	_lamps.append(well)
+
+	for i in 2:
+		var high := OmniLight3D.new()
+		high.position = Vector3(16.0 * (1.0 if i == 0 else -1.0), CEILING - 8.0,
+			-16.0 * (1.0 if i == 0 else -1.0))
+		high.light_color = Color8(206, 226, 255)
+		high.light_energy = 2.4
+		high.omni_range = 34.0
+		high.shadow_enabled = false
+		add_child(high)
+		_lamps.append(high)
+
+
+# ---- detail -----------------------------------------------------------------
+## The chamber was a shed: four blank walls round a ring of bare deck. This is
+## everything that makes it look worked in.
+##
+## One rule governs where any of it may go. The player flies through this room,
+## so two volumes must stay clear: the WELL COLUMN (the shaft of air down the
+## middle, which the diver drops through) and the four DOORWAY LANES (a
+## corridor-wide channel in from each opening). Everything below lives in the
+## corners between those lanes, or high enough overhead to pass under.
+const LANE_HALF := 15.0        ## keep-clear half-width of a doorway approach
+const COLUMN_R := 14.0         ## keep-clear radius of the well column
+const CORNERS := [PI * 0.25, PI * 0.75, PI * 1.25, PI * 1.75]
+
+
+func _build_detail() -> void:
+	var parts := {}
+	for key in ["struct", "plate", "crate", "glow"]:
+		parts[key] = SurfaceTool.new()
+		parts[key].begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261206
+
+	_detail_floor(parts, rng)
+	_detail_walls(parts, rng)
+	_detail_ceiling(parts, rng)
+
+	for key in ["struct", "plate", "crate"]:
+		_commit(parts[key], _mats[key])
+	_commit(parts["glow"], _glow_mat)
+
+
+## Is this spot inside one of the channels the player flies along?
+func _in_lane(x: float, z: float) -> bool:
+	if Vector2(x, z).length() < COLUMN_R:
+		return true
+	return (absf(x) < LANE_HALF and absf(z) > LANE_HALF) \
+		or (absf(z) < LANE_HALF and absf(x) > LANE_HALF)
+
+
+func _detail_floor(parts: Dictionary, rng: RandomNumberGenerator) -> void:
+	var st: SurfaceTool = parts["struct"]
+	var plate: SurfaceTool = parts["plate"]
+	var crate: SurfaceTool = parts["crate"]
+	var glow: SurfaceTool = parts["glow"]
+
+	# hazard band and railing round the lip of the well, broken at the lanes
+	_ring(plate, WELL_R + 0.5, WELL_R + 2.4, 0.08, 0.16, 0.0, TAU)
+	for i in 48:
+		var a := TAU * float(i) / 48.0
+		if i % 2 == 0:
+			_box_at(glow, a, WELL_R + 1.4, 0.1, Vector3(0.9, 0.06, 0.5), a)
+	for corner in CORNERS:
+		var a0: float = corner - 0.52
+		var a1: float = corner + 0.52
+		for rail_y in [0.6, 1.15]:
+			_ring(st, WELL_R + 2.2, WELL_R + 2.35, rail_y, 0.1, a0, a1)
+		for k in 6:
+			var a: float = a0 + (a1 - a0) * float(k) / 5.0
+			_box_at(st, a, WELL_R + 2.3, 0.6, Vector3(0.12, 1.2, 0.12))
+
+	# columns carrying the galleries, set between the lanes
+	for i in 8:
+		var a := PI * 0.25 * float(i) + PI * 0.125
+		var r := 25.0
+		if _in_lane(cos(a) * r, sin(a) * r):
+			continue
+		_box_at(st, a, r, CEILING * 0.5, Vector3(1.8, CEILING, 1.8), a)
+		_box_at(plate, a, r, 0.6, Vector3(3.0, 1.2, 3.0), a)
+
+	# plant: machinery blocks, pipe stacks and a control desk in each corner
+	for corner in CORNERS:
+		var r := 24.0
+		var base := Vector3(cos(corner) * r, 0.0, sin(corner) * r)
+		var basis := Basis(Vector3.UP, -corner)
+		# a cluster rather than one slab: a clean rectangle this size reads as
+		# a blank panel from across the room
+		_box(plate, base + Vector3(0, 1.8, 0), Vector3(5.4, 3.6, 4.2), basis)
+		_box(st, base + basis * Vector3(0, 4.1, 0), Vector3(5.8, 0.6, 4.6), basis)
+		_box(plate, base + basis * Vector3(3.6, 2.6, -0.6), Vector3(2.4, 5.2, 2.4), basis)
+		_box(st, base + basis * Vector3(3.6, 5.5, -0.6), Vector3(2.8, 0.7, 2.8), basis)
+		_box(plate, base + basis * Vector3(-3.4, 1.1, 1.0), Vector3(1.8, 2.2, 2.0), basis)
+		# ribs across the front, a ladder up the side, pipes off the top
+		for k in 4:
+			_box(st, base + basis * Vector3(-2.0 + 1.35 * float(k), 1.8, 2.2),
+				Vector3(0.3, 3.4, 0.3), basis)
+		for k in 6:
+			_box(st, base + basis * Vector3(2.6, 0.5 + 0.6 * float(k), 2.2),
+				Vector3(0.9, 0.1, 0.1), basis)
+		for k in 3:
+			var off := basis * Vector3(-1.6 + 1.6 * float(k), 6.0, 0.6)
+			_box(st, base + off, Vector3(0.5, 4.2, 0.5))
+			_box(st, base + off + Vector3(0, 2.3, 0), Vector3(0.75, 0.4, 0.75))
+		_box(glow, base + basis * Vector3(0, 2.4, 2.3), Vector3(2.2, 0.45, 0.2), basis)
+		_box(glow, base + basis * Vector3(3.6, 4.6, 0.7), Vector3(1.4, 0.3, 0.15), basis)
+		# a desk and a couple of lamps beside it
+		_box(st, base + basis * Vector3(4.6, 0.9, 0.0), Vector3(1.2, 1.8, 2.6), basis)
+		_box(glow, base + basis * Vector3(4.6, 1.9, 0.0), Vector3(1.0, 0.12, 2.0), basis)
+
+	# crates, drums and spare plate stacked where it is out of the way
+	for i in 14:
+		var a: float = CORNERS[i % 4] + rng.randf_range(-0.42, 0.42)
+		var r: float = rng.randf_range(20.0, 28.0)
+		var x := cos(a) * r
+		var z := sin(a) * r
+		if _in_lane(x, z):
+			continue
+		var h := rng.randf_range(1.2, 2.6)
+		var w := rng.randf_range(1.6, 3.2)
+		_box(crate, Vector3(x, h * 0.5, z), Vector3(w, h, w * 0.8),
+			Basis(Vector3.UP, rng.randf_range(0.0, TAU)))
+		if rng.randf() < 0.45:
+			_box(crate, Vector3(x + rng.randf_range(-0.4, 0.4), h + 0.6, z),
+				Vector3(w * 0.7, 1.2, w * 0.6), Basis(Vector3.UP, rng.randf()))
+
+	# floor hatches, so the deck itself is not one flat sheet
+	for i in 6:
+		var a: float = CORNERS[i % 4] + rng.randf_range(-0.6, 0.6)
+		var r: float = rng.randf_range(19.5, 27.0)
+		if _in_lane(cos(a) * r, sin(a) * r):
+			continue
+		_box_at(plate, a, r, 0.06, Vector3(3.2, 0.12, 3.2), a)
+
+
+func _detail_walls(parts: Dictionary, rng: RandomNumberGenerator) -> void:
+	var st: SurfaceTool = parts["struct"]
+	var plate: SurfaceTool = parts["plate"]
+	var glow: SurfaceTool = parts["glow"]
+
+	for face in FACES:
+		var dir: Vector3 = face["dir"]
+		if absf(dir.y) > 0.5:
+			continue
+		var basis := Basis.looking_at(-dir, Vector3.UP)
+
+		for side in [-1.0, 1.0]:
+			# ribs and plate courses up the blank panel beside each doorway
+			for k in 4:
+				var x: float = side * (DOOR_W + 2.2 + 4.0 * float(k))
+				if absf(x) > HALF - 1.0:
+					continue
+				_box(st, basis * Vector3(x, CEILING * 0.5, HALF - 0.5),
+					Vector3(0.9, CEILING, 0.7), basis)
+			for belt in [9.0, 20.0, 31.0, 41.0]:
+				_box(st, basis * Vector3(side * (HALF + DOOR_W) * 0.5, belt, HALF - 0.6),
+					Vector3(HALF - DOOR_W, 0.5, 0.5), basis)
+			# pipe runs and a vent
+			for k in 2:
+				var px: float = side * (DOOR_W + 3.0 + 6.5 * float(k))
+				_box(st, basis * Vector3(px, CEILING * 0.5, HALF - 1.4),
+					Vector3(0.6, CEILING, 0.6), basis)
+			_box(plate, basis * Vector3(side * (DOOR_W + 6.0), 14.0, HALF - 1.0),
+				Vector3(4.0, 4.0, 0.5), basis)
+			# a lit sign by the opening
+			_box(glow, basis * Vector3(side * (DOOR_W + 1.6), DOOR_H - 2.0, HALF - 1.2),
+				Vector3(1.6, 0.8, 0.2), basis)
+
+		# A duct run across the full width of the wall with risers and grilles.
+		# This is the band the player's eye lands on from the hover point, and
+		# it was bare.
+		_box(plate, basis * Vector3(0, 24.0, HALF - 2.4), Vector3(HALF * 2.0 - 4.0, 2.6, 2.6), basis)
+		for k in 5:
+			var dx: float = -HALF + 7.0 + (HALF * 2.0 - 14.0) * float(k) / 4.0
+			_box(st, basis * Vector3(dx, 28.0, HALF - 2.4), Vector3(1.6, 8.0, 1.6), basis)
+			_box(st, basis * Vector3(dx, 22.0, HALF - 2.4), Vector3(2.2, 1.0, 2.2), basis)
+		for k in 4:
+			var gx: float = -HALF + 9.0 + (HALF * 2.0 - 18.0) * float(k) / 3.0
+			if absf(gx) < DOOR_W + 1.0:
+				continue
+			_box(plate, basis * Vector3(gx, 15.0, HALF - 1.1), Vector3(3.4, 4.6, 0.5), basis)
+			for g in 5:
+				_box(st, basis * Vector3(gx, 13.2 + 0.9 * float(g), HALF - 1.5),
+					Vector3(3.2, 0.25, 0.3), basis)
+
+		# diagonal bracing on the blank panels
+		for side3 in [-1.0, 1.0]:
+			var cx: float = side3 * (HALF + DOOR_W) * 0.5
+			for d in 2:
+				var tilt := 0.62 * (1.0 if d == 0 else -1.0)
+				_box(st, basis * Vector3(cx, 34.0, HALF - 1.6),
+					Vector3(0.5, 16.0, 0.5), basis * Basis(Vector3.FORWARD, tilt))
+
+		# wall plant up high, where there was nothing but grey
+		for side2 in [-1.0, 1.0]:
+			var bx: float = side2 * (DOOR_W + 7.0)
+			_box(plate, basis * Vector3(bx, 29.0, HALF - 2.2),
+				Vector3(6.0, 7.0, 3.2), basis)
+			_box(st, basis * Vector3(bx, 33.5, HALF - 2.2),
+				Vector3(1.0, 3.0, 1.0), basis)
+			_box(glow, basis * Vector3(bx, 27.0, HALF - 3.9),
+				Vector3(4.0, 0.3, 0.3), basis)
+
+		# cable tray and lamps over the lintel
+		_box(st, basis * Vector3(0, DOOR_H + 3.0, HALF - 1.0),
+			Vector3(DOOR_W * 2.0, 0.6, 0.9), basis)
+		for k in 3:
+			var lx := (float(k) - 1.0) * DOOR_W * 0.6
+			_box(glow, basis * Vector3(lx, DOOR_H + 2.2, HALF - 1.4),
+				Vector3(1.8, 0.25, 0.5), basis)
+
+	# a high catwalk right round the room, tying the walls together
+	_ring(parts["plate"], HALF - 5.0, HALF - 1.5, 34.0, 0.3, 0.0, TAU)
+	for i in 32:
+		var a := TAU * float(i) / 32.0
+		_box_at(st, a, HALF - 5.0, 34.6, Vector3(0.12, 1.2, 0.12))
+		if i % 4 == 0:
+			_box_at(glow, a, HALF - 4.4, 33.6, Vector3(0.5, 0.14, 0.9), a)
+	for rail_y in [35.2, 35.75]:
+		_ring(st, HALF - 5.06, HALF - 4.94, rail_y, 0.1, 0.0, TAU)
+
+	# stair towers linking the two galleries, in the corners
+	for corner in CORNERS:
+		var basis := Basis(Vector3.UP, -corner)
+		var base := Vector3(cos(corner) * 26.0, 0.0, sin(corner) * 26.0)
+		for flight in 2:
+			var y0: float = 12.0 + 6.0 * float(flight)
+			var tilt := atan2(6.0, 7.0)
+			var side := 1.0 if flight == 0 else -1.0
+			_box(plate, base + basis * Vector3(side * 2.0, y0 + 3.0, 0.0),
+				Vector3(2.0, 0.3, 9.2), basis * Basis(Vector3.RIGHT, side * tilt))
+		_box(plate, base + Vector3(0, 12.0, 0), Vector3(5.0, 0.3, 3.0), basis)
+
+
+func _detail_ceiling(parts: Dictionary, rng: RandomNumberGenerator) -> void:
+	var st: SurfaceTool = parts["struct"]
+	var glow: SurfaceTool = parts["glow"]
+
+	# crane rails and a trolley, kept out of the well column
+	for i in 2:
+		var basis := Basis(Vector3.UP, -PI * 0.5 * float(i))
+		var offset := 21.0 * (1.0 if i == 0 else -1.0)
+		_box(st, basis * Vector3(offset, CEILING - 9.0, 0.0),
+			Vector3(1.0, 1.0, HALF * 2.0 - 6.0), basis)
+		_box(st, basis * Vector3(offset, CEILING - 10.6, rng.randf_range(-8.0, 8.0)),
+			Vector3(2.6, 2.2, 3.0), basis)
+
+	# chains and hanging lamps over the working floor
+	for i in 10:
+		var a: float = CORNERS[i % 4] + rng.randf_range(-0.5, 0.5)
+		var r: float = rng.randf_range(19.0, 27.0)
+		if _in_lane(cos(a) * r, sin(a) * r):
+			continue
+		var drop: float = rng.randf_range(6.0, 16.0)
+		_box_at(st, a, r, CEILING - drop * 0.5, Vector3(0.14, drop, 0.14))
+		_box_at(glow, a, r, CEILING - drop - 0.3, Vector3(1.1, 0.4, 1.1))
+
+
 # ---- exit stubs -------------------------------------------------------------
 ## Each doorway opens onto a real piece of tube, tinted with the variant that
 ## lies that way. Previously these were painted rectangles; now you are looking
@@ -379,15 +665,20 @@ func roll(entry: int, current_variant: int) -> void:
 	# the chamber wears the palette of the tube you arrived in, so flying in
 	# is a continuation rather than an arrival somewhere else
 	var here: Dictionary = Tuning.VARIANTS[current_variant]
-	for key in ["struct", "walk", "plate", "wall"]:
+	for key in ["struct", "walk", "plate", "wall", "crate"]:
 		# a light hand: tinted too far toward white, the big floor and wall
 		# panels wash out and the textures stop reading at all
-		var lift: float = {"struct": 0.18, "walk": 0.05, "plate": 0.12, "wall": 0.1}[key]
+		# the wall is kept dark on purpose: it is the biggest surface in the
+		# room, and if it sits at mid-grey the lamps have nothing to model and
+		# the whole chamber reads as a lit shed
+		var lift: float = {"struct": 0.18, "walk": 0.05, "plate": 0.12, "wall": -0.2,
+			"crate": 0.14}[key]
 		# and darker than the tube it joins, so the chamber reads as a space you
 		# are inside rather than a lightbox at the end of the hall
-		var tint: Color = (here["wall"] as Color).lerp(Color.WHITE, lift) * 0.72
+		var tint: Color = (here["wall"] as Color).lerp(
+			Color.WHITE if lift >= 0.0 else Color.BLACK, absf(lift)) * 0.72
 		_mats[key].albedo_color = tint
-		_mats[key].emission = tint * 0.45
+		_mats[key].emission = tint * 0.6
 	_glow_mat.albedo_color = (here["lamp"] as Color).lerp(Color8(255, 176, 86), 0.7)
 	var pool := Tuning.roll_exit_variants()
 	var n := 0
@@ -398,7 +689,7 @@ func roll(entry: int, current_variant: int) -> void:
 			exit_variants[i] = pool[n % pool.size()]
 			n += 1
 		var v: Dictionary = Tuning.VARIANTS[exit_variants[i]]
-		_stub_mats[i].albedo_color = (v["wall"] as Color).lerp(Color.WHITE, 0.2)
+		_stub_mats[i].albedo_color = (v["wall"] as Color).lerp(Color.BLACK, 0.25) * 0.8
 		_stub_mats[i].emission = v["dark"]
 
 
