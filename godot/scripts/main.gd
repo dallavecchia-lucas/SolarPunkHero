@@ -313,7 +313,7 @@ func _travel(delta: float) -> void:
 	# wings stowed, then opens them as they come to rest over the well
 	if phase == Phase.APPROACH and not vaulted and _distance_to_hub() < Hub.HALF + 22.0:
 		vaulted = true
-		_runner.flourish("Run_Jump_and_Roll", 0.42, Runner.Pose.ASCEND)
+		_runner.vault(Runner.Pose.ASCEND)
 
 	if phase == Phase.APPROACH:
 		var k := clampf(delta * 0.5, 0.0, 1.0)

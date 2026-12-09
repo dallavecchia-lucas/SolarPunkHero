@@ -60,12 +60,70 @@ const POSE_ASCEND := {
 const TILT := {Pose.RUN: 0.0, Pose.SKYDIVE: 16.0, Pose.ASCEND: -24.0}
 
 const POSE_BLEND := 0.55   ## seconds to open or stow the wings
+const VAULT_TIME := 1.6    ## seconds for the somersault into a crossing
+
+## The vault, authored as four held shapes rather than a stock clip. A library
+## tumble reads as falling over in mid-air; this is a takeoff, a tucked
+## rotation, an opening-out and a settle, which is what a somersault actually
+## is. The body's rotation is driven alongside it in step().
+## The set: a tall, proud take-off. Chest open, arms thrown overhead, trail leg
+## left behind — the shape a gymnast holds for the instant before they leave
+## the floor. Read from behind it is a long vertical silhouette.
+const POSE_LAUNCH := {
+	"mixamorig_Hips": Vector3(-20, 0, 0),
+	"mixamorig_Spine": Vector3(-14, 0, 0),
+	"mixamorig_Spine1": Vector3(-12, 0, 0),
+	"mixamorig_Spine2": Vector3(-8, 0, 0),
+	"mixamorig_Neck": Vector3(18, 0, 0),
+	"mixamorig_LeftArm": Vector3(16, 0, -104),
+	"mixamorig_RightArm": Vector3(16, 0, 104),
+	"mixamorig_LeftForeArm": Vector3(-8, 0, 0),
+	"mixamorig_RightForeArm": Vector3(-8, 0, 0),
+	"mixamorig_LeftUpLeg": Vector3(18, 0, -6),
+	"mixamorig_RightUpLeg": Vector3(-26, 0, 6),
+	"mixamorig_LeftLeg": Vector3(-26, 0, 0),
+	"mixamorig_RightLeg": Vector3(34, 0, 0),
+}
+## The ball. Knees to the chest, heels to the seat, arms wrapped round the
+## shins, chin tucked. The old tuck left the limbs splayed, which from a chase
+## camera is indistinguishable from falling over — this one is a sphere.
+const POSE_TUCK := {
+	"mixamorig_Hips": Vector3(58, 0, 0),
+	"mixamorig_Spine": Vector3(30, 0, 0),
+	"mixamorig_Spine1": Vector3(28, 0, 0),
+	"mixamorig_Spine2": Vector3(20, 0, 0),
+	"mixamorig_Neck": Vector3(32, 0, 0),
+	"mixamorig_LeftArm": Vector3(48, 0, -10),
+	"mixamorig_RightArm": Vector3(48, 0, 10),
+	"mixamorig_LeftForeArm": Vector3(-142, 0, 0),
+	"mixamorig_RightForeArm": Vector3(-142, 0, 0),
+	"mixamorig_LeftUpLeg": Vector3(-126, 0, -8),
+	"mixamorig_RightUpLeg": Vector3(-126, 0, 8),
+	"mixamorig_LeftLeg": Vector3(144, 0, 0),
+	"mixamorig_RightLeg": Vector3(144, 0, 0),
+}
+## The kick-out: everything thrown wide at once, the moment that sells the
+## height. Arms swept back and level, legs long and slightly split.
+const POSE_OPEN := {
+	"mixamorig_Hips": Vector3(-24, 0, 0),
+	"mixamorig_Spine": Vector3(-14, 0, 0),
+	"mixamorig_Spine1": Vector3(-10, 0, 0),
+	"mixamorig_Neck": Vector3(-18, 0, 0),
+	"mixamorig_LeftArm": Vector3(-20, 0, -82),
+	"mixamorig_RightArm": Vector3(-20, 0, 82),
+	"mixamorig_LeftForeArm": Vector3(-6, 0, 0),
+	"mixamorig_RightForeArm": Vector3(-6, 0, 0),
+	"mixamorig_LeftUpLeg": Vector3(14, 0, -20),
+	"mixamorig_RightUpLeg": Vector3(4, 0, 20),
+	"mixamorig_LeftLeg": Vector3(-22, 0, 0),
+	"mixamorig_RightLeg": Vector3(-38, 0, 0),
+}
 
 var pose: int = Pose.RUN
 var _blend := 1.0          ## 0 = still in the old pose, 1 = fully in `pose`
 var _mesh_swapped := true
-var _flourish := ""        ## a one-shot clip that owns the body while it runs
-var _flourish_t := 0.0
+var _vaulting := false     ## the authored somersault owns the body while true
+var _vault_t := 0.0
 var _skeleton: Skeleton3D
 var _anim: AnimationPlayer
 var _stowed: MeshInstance3D
@@ -96,25 +154,26 @@ func _ready() -> void:
 	_anim = _model.find_child("AnimationPlayer", true, false)
 	_stowed = _model.find_child("body_stowed", true, false)
 	_wings = _model.find_child("body_wings", true, false)
-	set_pose(Pose.RUN)
+
+	# glTF clips import without looping, so "Running" played once and then
+	# stopped — the runner slid along frozen in the last frame of its stride.
+	for clip in ["Running", "Walking"]:
+		if _anim.has_animation(clip):
+			_anim.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
+	set_pose(Pose.RUN, true)
 
 
-## Throw a one-shot acrobatic clip — the vault into an intersection. It owns
-## the skeleton until it finishes, then hands over to `after`, wings opening
-## as the runner settles.
-func flourish(clip: String, speed: float, after: int) -> void:
-	if _anim == null or not _anim.has_animation(clip):
-		set_pose(after)
-		return
-	_flourish = clip
-	_flourish_t = 0.0
+## Throw the vault into an intersection: a full forward somersault, tucked.
+## It owns the skeleton until it finishes and then hands over to `after`.
+func vault(after: int) -> void:
+	_vaulting = true
+	_vault_t = 0.0
 	pose = after
-	_blend = 0.0
-	_mesh_swapped = false
+	_blend = 1.0
+	_mesh_swapped = true
 	_stowed.visible = true          # tumble with the wings stowed...
 	_wings.visible = false
-	_anim.play(clip)
-	_anim.speed_scale = speed
+	_anim.stop()
 
 
 ## Change pose. Blended over POSE_BLEND seconds unless `now` is set, because a
@@ -123,7 +182,7 @@ func flourish(clip: String, speed: float, after: int) -> void:
 func set_pose(next: int, now: bool = false) -> void:
 	if next == pose and not now:
 		return
-	_flourish = ""
+	_vaulting = false
 	pose = next
 	_blend = 1.0 if now else 0.0
 	_mesh_swapped = false
@@ -154,18 +213,9 @@ func tilt() -> float:
 func step(delta: float, speed: float) -> void:
 	_t += delta
 
-	# the flourish runs the body outright; when it ends the pose blend takes
-	# over from wherever the animation left the bones, so there is no snap
-	if _flourish != "":
-		_flourish_t += delta
-		var clip := _anim.get_animation(_flourish)
-		if _anim.current_animation != _flourish \
-				or _flourish_t >= clip.length / maxf(0.01, _anim.speed_scale):
-			_flourish = ""
-			_anim.play("Running")
-			_anim.speed_scale = 1.0
-		else:
-			return
+	if _vaulting:
+		_step_vault(delta)
+		return
 	if _blend < 1.0:
 		_blend = minf(1.0, _blend + delta / POSE_BLEND)
 		# swap the mesh at the half-way point, where the silhouette is closest
@@ -177,6 +227,78 @@ func step(delta: float, speed: float) -> void:
 	var table: Dictionary = POSE_SKYDIVE if pose == Pose.SKYDIVE else POSE_ASCEND
 	var weight := _blend if pose != Pose.RUN else 1.0 - _blend
 	_apply_pose(table, weight)
+
+
+## Drive the somersault: four shapes, and a body rotation that carries real
+## angular momentum — quick through the tuck, slowing as the limbs open out.
+func _step_vault(delta: float) -> void:
+	_vault_t += delta
+	var t := clampf(_vault_t / VAULT_TIME, 0.0, 1.0)
+
+	var from: Dictionary
+	var to: Dictionary
+	var k: float
+	if t < 0.14:
+		from = POSE_LAUNCH            # set — held, so the take-off registers
+		to = POSE_LAUNCH
+		k = 0.0
+	elif t < 0.34:
+		from = POSE_LAUNCH            # snap into the ball
+		to = POSE_TUCK
+		k = (t - 0.14) / 0.20
+	elif t < 0.54:
+		from = POSE_TUCK              # hold the ball through the fast rotation
+		to = POSE_TUCK
+		k = 0.0
+	elif t < 0.76:
+		from = POSE_TUCK              # kick out
+		to = POSE_OPEN
+		k = (t - 0.54) / 0.22
+	else:
+		from = POSE_OPEN
+		to = POSE_ASCEND
+		k = (t - 0.76) / 0.24
+	k = k * k * (3.0 - 2.0 * k)
+	_apply_pose(_mix_tables(from, to, k), 1.0)
+
+	# One full turn, eased so it is fast tucked and slow opening — and taken
+	# about the HIPS. The model's origin is at its feet, so rotating there
+	# swings the whole body round on a two-metre arc instead of somersaulting.
+	# Angular momentum is conserved, so a tucked body spins FASTER: slow while
+	# extended at the set, quick through the ball, slow again on the kick-out.
+	# The old curve was fastest at the start, while the limbs were still out,
+	# which is why the turn read as being knocked over rather than driven.
+	var spin_t := clampf((t - 0.10) / 0.80, 0.0, 1.0)
+	var spun: float = spin_t * spin_t * spin_t * (spin_t * (spin_t * 6.0 - 15.0) + 10.0)
+	var turn := Basis(Vector3.RIGHT, -TAU * spun)
+	var pivot := Vector3(0, 1.7 * 0.56, 0)   # hips, in model space
+	# A somersault that stays at one height reads as a flip, not a jump: lift
+	# the body on a ballistic arc that peaks with the tuck, and carry it a
+	# little forward, the way a vault off a running take-off actually travels.
+	var arc := Vector3(0.0, sin(PI * t) * 1.35, -0.55 * t)
+	_model.transform = Transform3D(turn * Basis(Vector3.UP, MODEL_YAW),
+		pivot - turn * pivot + arc)
+
+	# the wings come out as the body opens, not before
+	if t >= 0.72 and not _wings.visible:
+		_stowed.visible = false
+		_wings.visible = true
+
+	if t >= 1.0:
+		_vaulting = false
+		_model.transform = Transform3D(Basis(Vector3.UP, MODEL_YAW), Vector3.ZERO)
+		_blend = 1.0
+		_mesh_swapped = true
+
+
+func _mix_tables(a: Dictionary, b: Dictionary, k: float) -> Dictionary:
+	var out := {}
+	for key in a:
+		out[key] = (a[key] as Vector3).lerp(b.get(key, Vector3.ZERO), k)
+	for key in b:
+		if not a.has(key):
+			out[key] = (Vector3.ZERO as Vector3).lerp(b[key], k)
+	return out
 
 
 ## Lay a pose table over the rest pose, with a slow flutter so the diver is
