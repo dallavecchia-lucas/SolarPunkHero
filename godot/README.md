@@ -7,6 +7,171 @@ The HTML file stays in the repo permanently as the **design reference**: it is t
 playable spec for feel, pacing and palette. Where a number here disagrees with a
 number there, the HTML one is right.
 
+## Two builds, one project
+
+`scenes/boot.tscn` picks which one runs:
+
+| | |
+|---|---|
+| **Infiltration** (default) | Phase 1 of the stealth/CQC spec — portrait, one thumb. Everything under `scripts/stealth/`. |
+| **Runner** | The original landscape hall/shaft/crossing slice described in the rest of this file. Add `?runner` to the page URL, or pass `-- --runner` on the command line. |
+
+The project's viewport is now **180×320 portrait** (`aspect = keep_width`, handheld
+orientation portrait, touch emulated from the mouse). `main.gd` switches the root
+back to 320×180 landscape when the runner starts, so it is unchanged.
+
+## Infiltration — Phase 1: to the Factory Core
+
+A continuous-momentum stealth runner, built from the *Stealth Infiltration & CQC
+Systems v1.0* spec. You are always moving; the only question is how loudly and
+where.
+
+### One thumb, no buttons
+
+| Gesture | Effect |
+|---|---|
+| **Drag left/right** | Lane-free steering. The thumb's horizontal travel is turned into a lateral slide plus a heading change, never a lane snap. |
+| **Drag down** | Analog **creep**: down to 35 % speed, lower stance (hitbox and head height drop), the noise ring collapses into the collider. Push back up to jog. The creep is measured from an anchor that follows the thumb upward, so "push forward" always restores the jog wherever your thumb has wandered. |
+| **Release** | Contextual **vault / hop** over waist-high cover, pipes and ankle lasers, after a 120 ms buffer (put the thumb back down inside it and nothing happens). |
+| **Quick tap** | Throw a **lure**: a micro-EMP bolt that flies along your facing, bounces off walls (each bounce clanks — guards in range turn Amber and walk over to look) and blinds any camera it passes within 3.2 m of for 2 s. Three charges; one regenerates every 14 s, and a Silent Takedown or a Close Shave refunds one. |
+| **In CQC** | Trace the cyan vector drawn on the bodies, or tap the ringed weak point. |
+
+### The level
+
+`Level` is a list of axis-aligned boxes, and the same boxes are the collision,
+the vault targets, the cover, and the line-of-sight occluders (on the CPU and,
+mirrored per pixel, in the cone shader). Four sections, each a checkpoint:
+
+1. **INTAKE** — rubber matting (quiet), an ankle tripwire to hop, one sweeping
+   sentry behind waist-high crates, a grated stretch, then a **90° blind corner**
+   into a cross corridor with a pacing guard and standing water. Creeping up to
+   the corner swings the camera round it (a "peek").
+2. **MACHINE FLOOR** — the **fork** around a machinery island too tall to see over.
+   *Left / high:* a ramp to a grated catwalk, a waist laser at the top (creep
+   under it) and a camera looking down the length of the deck — EMP it and dash
+   the two seconds it is blind, or ride its sweep down the right-hand rail.
+   *Right / low:* the maintenance bay — crates, a pipe to hop, gravel, water, a
+   pacer and a sweeper.
+3. **GRATE HALL** — a loud grated floor with a rubber strip down one side, steam
+   vents as cover, a tripwire, a pacer and a corner camera.
+4. **FACTORY CORE** — a guard looping the core, another sweeping the access door.
+   Reach the door to finish; you get a rating (GHOST / SHADOW / OPERATIVE /
+   BLOWN COVER) and the run's stats.
+
+A **blast door** at the end of each section is open until a lockdown.
+
+### Vision and sound
+
+- **Cones on the floor, clipped by geometry.** Each guard and camera projects a
+  flat fan; `stealth_cone.gdshader` tests every fragment against the ≤24 nearest
+  boxes and draws three zones: **lit** (sees you standing or crouched),
+  **hatched** (sees you only standing — waist-high cover, *posture masking*), and
+  **dark wedge** (a full shadow). `VisionCone.sees()` runs the identical test on
+  the CPU, so what is drawn is what is checked.
+- **Detection** fills several times faster close to the source and on the beam's
+  centre line than at its far edge. Unaware (blue/white) → at 0.34 **Suspicious**
+  (amber, narrower and longer beam, turns to look, 2–3 s) → at 1.0 **Spotted**
+  (red, a 1.2 s radio wind-up, then **Red Lockdown**).
+- **The noise ring** is drawn at your feet and is what guards hear: 4 m at a jog
+  on concrete, ×0.55 on rubber, ×1.5–1.85 on gravel, grating and water — unless
+  you creep, which makes every floor silent. A wall between you and a guard
+  muffles it to 60 %. A guard who hears a step freezes for half a second before
+  turning, which is the window a jog takedown lives in.
+- **Close Shave**: pass inside a cone where only your posture (or a few degrees)
+  hid you, and leave without it ever turning amber — +1 lure.
+
+### CQC in bullet time
+
+Contact drops the world to **15 % time** over 120 ms, swings to an
+**over-the-shoulder** camera (whichever shoulder has room; side-on or overhead if
+you are backed into a wall) and draws the prompts **on the bodies**, from the
+guard's bones each frame:
+
+- **Silent Takedown** — from behind (outside a guard's 80° front arc), with a
+  reticle as you close. Creeping: **CHOKEHOLD** (an arc round the neck) then
+  **DRAG DOWN**. From a jog: one **LEG SWEEP**, and the runner slides through it
+  and keeps going. Fail a stroke and the guard **breaks free** into a brawl, and
+  guards nearby hear it.
+- **Panic Brawl** — walking into a guard's face, reaching one mid-radio, or being
+  caught by a pursuer: **PARRY** (the baton's swing is drawn in red; trace the
+  counter), **STRIKE** a ringed knee or torso, **SILENCE RADIO** (a slash across
+  the handset). Win and it is loud — everyone within 11 m comes to look. Lose and
+  you are knocked back, lose an armour bar, and the lockdown starts.
+- Every landed stroke gets a ~40 ms **hit-stop**, a low synthesized thud and a
+  camera punch.
+
+### Red Lockdown
+
+The current section's blast door slams, the lights go red, an alarm loops, the
+section's guards converge on where you were, and **two pursuit units** come in
+behind you along the route. Fight both down and the lockdown lifts. Three lost
+brawls is **CAPTURED**: back to the last checkpoint.
+
+### Files
+
+```
+scenes/boot.tscn, scripts/boot.gd    picks infiltration or runner
+scenes/infiltration.tscn             one node; everything else is built in code
+scripts/stealth/
+  stealth_tuning.gd   every number in the slice, in one place
+  infiltration.gd     the scene: screens, the frame order, noise, lockdown, camera
+  thumb.gd            the one-thumb recogniser (steer, creep, tap, release, swipes)
+  level.gd            the authored layout, its queries, and its meshes
+  infiltrator.gd      the player: movement, stance, vault, run/creep blend, poses
+  guard.gd            three-tier AI, patrols, sweeps, investigation, pursuit
+  sec_camera.gd       sweeping security cameras and their EMP state
+  vision_cone.gd      the floor fan + the CPU twin of its occlusion test
+  lure.gd             the bouncing lure / micro-EMP
+  cqc.gd              bullet-time fights: steps, gesture matching, prompts, OTS cam
+  pose_rig.gd         authored bone-delta poses over the animation; root-motion pin
+  stealth_hud.gd      the portrait HUD, drawn in one Control
+  sfx.gd              all sound, synthesized at start-up (no audio assets)
+shaders/
+  stealth_cone.gdshader   the occluded vision cone
+  noise_ring.gdshader     your noise, and every burst
+  floor_patch.gdshader    concrete, rubber, grating, gravel, water
+  laser / blast_door / core .gdshader
+tools/stealth_drive.gd    scripted-thumb harness (see below)
+```
+
+### The harness
+
+`tools/stealth_drive.tscn` plays the slice with a **scripted thumb**: every
+gesture goes through `Input.parse_input_event`, exactly as a finger would, and a
+pilot steers by closing the loop on the player's position. `SCRIPT=` picks a
+script and `OUT=` where frames go:
+
+```sh
+cd godot
+SCRIPT=nav    OUT=/tmp/nav    godot --path . --fixed-fps 30 res://tools/stealth_drive.tscn
+SCRIPT=cqc    OUT=/tmp/cqc    godot --path . --fixed-fps 30 res://tools/stealth_drive.tscn
+SCRIPT=senses OUT=/tmp/senses godot --path . --fixed-fps 30 res://tools/stealth_drive.tscn
+```
+
+- `nav` — the whole route with the guards stood down: hop both tripwires, take
+  the catwalk, creep under its laser, reach the core. Expect `screen=3 noticed=0`.
+- `cqc` — creep takedown, jog takedown with carry-through, a fumbled choke into
+  a won brawl, a lost brawl into a lockdown that is fought off, and a capture
+  back to the checkpoint.
+- `senses` — the same line toward the sentry crouched vs standing (the crouched
+  pass must read `sees=0.00`), the noise radius on each floor, a lure pulling the
+  sentry off its post, and the catwalk camera with and without an EMP.
+
+### Milestones
+
+| | |
+|---|---|
+| ✅ | **Movement & camera** — portrait, one thumb, lane-free steering, analog creep, release-to-vault with a 120 ms buffer, elevated chase cam, blind-corner peek |
+| ✅ | **Vision & sound** — geometry-clipped cones with shadow wedges and posture masking, surface-dependent noise ring |
+| ✅ | **AI & lures** — three-tier guards and cameras, bouncing lures, micro-EMP, close shaves, Red Lockdown with blast doors and pursuers, checkpoints |
+| ✅ | **CQC bullet-time** — silent takedown (choke/drag, jog sweep), panic brawl (parry/strike/silence), body-anchored prompts, hit-stop, thud, punch |
+| ⬜ | Tuning on real phones (swipe thresholds and steering gain are desk-tuned) |
+| ⬜ | Bespoke CQC animations — fights are authored bone-delta poses over the clips |
+
+---
+
+# The runner
+
 ## Status: vertical slice
 
 | | |
@@ -30,7 +195,7 @@ number there, the HTML one is right.
 
 ```
 godot/
-  project.godot        320x180 viewport, GL Compatibility renderer, input map
+  project.godot        180x320 portrait viewport (the runner switches to 320x180), GL Compatibility
   scenes/main.tscn     one node; everything else is built in code
   assets/runner.glb    the fused character model (see below)
   assets/textures/     Poly Haven surfaces (CC0) — see its CREDITS.md
@@ -382,8 +547,11 @@ Two things worth knowing before editing:
 
 ```sh
 godot --path godot                       # editor
+godot --path godot -- --runner           # the landscape runner instead of the infiltration
 godot --path godot --headless --quit-after 60   # smoke test, no window
 ```
+
+On the web build, `index.html?runner` opens the runner.
 
 ## Exporting for the web
 

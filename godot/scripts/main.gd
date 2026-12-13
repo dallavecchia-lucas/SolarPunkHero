@@ -118,6 +118,10 @@ var _env: Environment
 
 func _ready() -> void:
 	randomize()
+	# the project is portrait now, for the infiltration slice; this build is
+	# landscape and its HUD is laid out for 320x180
+	get_tree().root.content_scale_size = Vector2i(320, 180)
+	get_tree().root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
 
 	_env = Environment.new()
 	_env.background_mode = Environment.BG_COLOR
