@@ -319,17 +319,18 @@ const CORNERS := [PI * 0.25, PI * 0.75, PI * 1.25, PI * 1.75]
 
 func _build_detail() -> void:
 	var parts := {}
-	for key in ["struct", "plate", "crate", "glow"]:
+	for key in ["struct", "plate", "crate", "walk", "glow"]:
 		parts[key] = SurfaceTool.new()
 		parts[key].begin(Mesh.PRIMITIVE_TRIANGLES)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261206
 
 	_detail_floor(parts, rng)
+	_detail_lanes(parts, rng)
 	_detail_walls(parts, rng)
 	_detail_ceiling(parts, rng)
 
-	for key in ["struct", "plate", "crate"]:
+	for key in ["struct", "plate", "crate", "walk"]:
 		_commit(parts[key], _mats[key])
 	_commit(parts["glow"], _glow_mat)
 
@@ -424,6 +425,96 @@ func _detail_floor(parts: Dictionary, rng: RandomNumberGenerator) -> void:
 		if _in_lane(cos(a) * r, sin(a) * r):
 			continue
 		_box_at(plate, a, r, 0.06, Vector3(3.2, 0.12, 3.2), a)
+
+
+## Dress the apron between a doorway and the lip of the well. Everything else
+## in the room is pushed into the four corners to keep the channels clear,
+## which left thirteen metres of bare deck on the one stretch the player
+## actually looks at on the way in. A laid deck panel, kerbs, a cable trough,
+## bollard lamps, the hall's own aisle lines carried through, and a gantry
+## overhead — all outside the flight path, and nothing at all above the deck
+## within ten metres of the centreline.
+func _detail_lanes(parts: Dictionary, rng: RandomNumberGenerator) -> void:
+	var st: SurfaceTool = parts["struct"]
+	var plate: SurfaceTool = parts["plate"]
+	var crate: SurfaceTool = parts["crate"]
+	var walk: SurfaceTool = parts["walk"]
+	var glow: SurfaceTool = parts["glow"]
+
+	var near := WELL_R + 2.9          # just clear of the lip's hazard band
+	var far := HALF - 0.5             # just inside the doorway wall
+	var mid := (near + far) * 0.5
+	var span := far - near
+
+	for face in FACES:
+		var dir: Vector3 = face["dir"]
+		if absf(dir.y) > 0.5:
+			continue
+		# local +Z runs out along the lane toward the doorway, local X across it
+		var basis := Basis.looking_at(-dir, Vector3.UP)
+		var axis := dir * mid
+
+		# Grating runs either side of the painted aisle. One wide deck panel
+		# was tried here instead and it only swapped a dark flat sheet for a
+		# pale one — broken runs catch the lamps unevenly, which is what
+		# actually stops a floor reading as empty. Everything sits clear of
+		# the deck rather than on it; coplanar faces z-fight, and at this
+		# grazing angle that shows up as a field of flickering stripes.
+		for s in [-1.0, 1.0]:
+			for k in 5:
+				var u := -span * 0.5 + span * (float(k) + 0.5) / 5.0
+				_box(walk, axis + basis * Vector3(s * 8.7, 0.08, u),
+					Vector3(3.2, 0.1, span / 5.0 - 0.5), basis)
+				_box(st, axis + basis * Vector3(s * 8.7, 0.13, u),
+					Vector3(3.4, 0.06, 0.18), basis)
+
+		# kerbs down both edges, a cable trough outside each one
+		for s in [-1.0, 1.0]:
+			_box(st, axis + basis * Vector3(s * 10.8, 0.24, 0.0),
+				Vector3(0.5, 0.48, span), basis)
+			_box(plate, axis + basis * Vector3(s * 12.4, 0.32, 0.0),
+				Vector3(1.4, 0.64, span), basis)
+			# bollard lamps, stood on the kerb and well out of the channel
+			for k in 3:
+				var u := -span * 0.5 + span * (float(k) + 0.5) / 3.0
+				_box(st, axis + basis * Vector3(s * 10.8, 1.0, u),
+					Vector3(0.26, 1.1, 0.26), basis)
+				_box(glow, axis + basis * Vector3(s * 10.8, 1.62, u),
+					Vector3(0.3, 0.14, 0.3), basis)
+
+		# The hall paints two thin lines down its aisle; carry exactly those
+		# through the doorway and across to the lip, so the corridor reads as
+		# running into the room rather than stopping at a wall. Chevrons were
+		# tried here and at this scale they are enormous glowing slabs.
+		for s in [-1.0, 1.0]:
+			_box(glow, axis + basis * Vector3(s * Tuning.AISLE, 0.17, 0.0),
+				Vector3(0.32, 0.06, span), basis)
+		_box(glow, dir * (near + 0.3) + Vector3(0, 0.17, 0),
+			Vector3(2.0 * Tuning.AISLE + 0.32, 0.06, 0.32), basis)
+
+		# a service gantry across the lane, high above the doorway head, with
+		# hangers and a cable bundle slung under it
+		for u in [-span * 0.26, span * 0.3]:
+			var y := DOOR_H + 5.0
+			_box(st, axis + basis * Vector3(0, y, u), Vector3(23.0, 0.7, 1.1), basis)
+			_box(plate, axis + basis * Vector3(0, y - 0.6, u),
+				Vector3(22.0, 0.5, 0.5), basis)
+			for s in [-1.0, 1.0]:
+				_box(st, axis + basis * Vector3(s * 9.0, y + 2.2, u),
+					Vector3(0.4, 4.4, 0.4), basis)
+			for k in 3:
+				_box(st, axis + basis * Vector3(-6.0 + 6.0 * float(k), y - 1.1, u),
+					Vector3(0.18, 1.2, 0.18), basis)
+
+		# plant pushed back against the kerb line: nothing in the way, but the
+		# edges of the lane stop being two bare strips
+		for k in 4:
+			var s: float = -1.0 if k % 2 == 0 else 1.0
+			var u: float = -span * 0.5 + span * rng.randf_range(0.12, 0.88)
+			var w := rng.randf_range(1.4, 2.4)
+			var h := rng.randf_range(1.0, 2.2)
+			_box(crate, axis + basis * Vector3(s * (13.6 + w * 0.5), h * 0.5, u),
+				Vector3(w, h, w * 0.9), basis)
 
 
 func _detail_walls(parts: Dictionary, rng: RandomNumberGenerator) -> void:

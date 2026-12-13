@@ -39,14 +39,20 @@ func _ready() -> void:
 	cam.far = 320.0
 	add_child(cam)
 	var eye := Vector3(0, Hub.HOVER_Y, 0)
+	# eye position and look direction per view. The last two stand in the
+	# doorway and halfway down the apron — what the player sees on the way in,
+	# which is the stretch the lane dressing is for.
 	var views = {
-		"fwd": Vector3(0, -0.1, -1),
-		"corner": Vector3(-1, -0.15, -1),
-		"side": Vector3(1, 0.05, -0.2),
+		"fwd": [eye, Vector3(0, -0.1, -1)],
+		"corner": [eye, Vector3(-1, -0.15, -1)],
+		"side": [eye, Vector3(1, 0.05, -0.2)],
+		"doorway": [Vector3(0, Tuning.CAM_Y, Hub.HALF - 1.0), Vector3(0, -0.05, -1)],
+		"apron": [Vector3(0, Tuning.CAM_Y, 24.0), Vector3(0, -0.02, -1)],
 	}
 	for name in views:
-		cam.look_at_from_position(eye, eye + (views[name] as Vector3).normalized() * 10.0,
-			Vector3.UP)
+		var spot: Vector3 = views[name][0]
+		var dir: Vector3 = views[name][1]
+		cam.look_at_from_position(spot, spot + dir.normalized() * 10.0, Vector3.UP)
 		for i in 6:
 			await get_tree().process_frame
 		get_viewport().get_texture().get_image().save_png("%s/%s.png" % [OUT, name])

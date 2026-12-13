@@ -124,6 +124,7 @@ var _blend := 1.0          ## 0 = still in the old pose, 1 = fully in `pose`
 var _mesh_swapped := true
 var _vaulting := false     ## the authored somersault owns the body while true
 var _vault_t := 0.0
+var _vault_driven := false ## advanced by drive_vault() rather than by delta
 var _skeleton: Skeleton3D
 var _anim: AnimationPlayer
 var _stowed: MeshInstance3D
@@ -165,15 +166,32 @@ func _ready() -> void:
 
 ## Throw the vault into an intersection: a full forward somersault, tucked.
 ## It owns the skeleton until it finishes and then hands over to `after`.
-func vault(after: int) -> void:
+## A `driven` vault ignores the clock and is advanced by drive_vault() instead,
+## so the flip can be pinned to a distance rather than to a duration.
+func vault(after: int, driven: bool = false) -> void:
 	_vaulting = true
 	_vault_t = 0.0
+	_vault_driven = driven
 	pose = after
 	_blend = 1.0
 	_mesh_swapped = true
-	_stowed.visible = true          # tumble with the wings stowed...
+	_stowed.visible = true          # somersault with the wings stowed...
 	_wings.visible = false
 	_anim.stop()
+
+
+## Advance a driven vault to `p` (0 at the doorway, 1 over the middle). It only
+## ever moves forward, so drifting sideways on the way in cannot wind the
+## somersault back.
+func drive_vault(p: float) -> void:
+	if _vaulting and _vault_driven:
+		_vault_t = maxf(_vault_t, clampf(p, 0.0, 1.0) * VAULT_TIME)
+
+
+## Hand a driven vault back to its clock, so it always finishes even if the
+## distance that was driving it stops being measured.
+func release_vault() -> void:
+	_vault_driven = false
 
 
 ## Change pose. Blended over POSE_BLEND seconds unless `now` is set, because a
@@ -214,7 +232,7 @@ func step(delta: float, speed: float) -> void:
 	_t += delta
 
 	if _vaulting:
-		_step_vault(delta)
+		_step_vault(0.0 if _vault_driven else delta)
 		return
 	if _blend < 1.0:
 		_blend = minf(1.0, _blend + delta / POSE_BLEND)
@@ -279,13 +297,18 @@ func _step_vault(delta: float) -> void:
 	_model.transform = Transform3D(turn * Basis(Vector3.UP, MODEL_YAW),
 		pivot - turn * pivot + arc)
 
-	# the wings come out as the body opens, not before
-	if t >= 0.72 and not _wings.visible:
+	# The wings come out on the landing, not on the way over. Deploying them
+	# during the kick-out meant you saw them open halfway across the room and
+	# then glide the rest of the way, which is the dullest part of the arrival.
+	if t >= 0.96 and not _wings.visible:
 		_stowed.visible = false
 		_wings.visible = true
 
 	if t >= 1.0:
 		_vaulting = false
+		_vault_driven = false
+		_stowed.visible = false
+		_wings.visible = true
 		_model.transform = Transform3D(Basis(Vector3.UP, MODEL_YAW), Vector3.ZERO)
 		_blend = 1.0
 		_mesh_swapped = true

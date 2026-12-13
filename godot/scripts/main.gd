@@ -30,7 +30,8 @@ enum Mode { FLAT, CLIMB, FALL }
 ## view. These must stay larger than the matching fog distance plus Hub.HALF.
 const GATE_DISTANCE_FLAT := 145.0
 const GATE_DISTANCE_SHAFT := 125.0
-const SLOW_FROM := 70.0         ## where the run starts winding down
+const SLOW_FROM := 9.0          ## where the run starts winding down
+const VAULT_SPAN_MIN := 12.0    ## shorter entries than this are not worth a flip
 const SLOWEST := 0.11           ## speed multiplier at the chamber threshold
 const LAUNCH_SPEED := 1.7
 const TURN_TIME := 1.5          ## seconds to swing onto the new heading
@@ -65,6 +66,8 @@ var grid_boost := 0.0
 
 var hub_timer := 0.0
 var vaulted := false            ## has the entry flourish been thrown yet
+var entry_span := Hub.HALF      ## doorway-to-middle distance for this crossing
+var vault_p := 0.0              ## 0 at the doorway, 1 over the middle
 var hover_spin := 0.0           ## slow weightless turn while suspended
 ## Free-look is kept as a basis, not as yaw/pitch angles. Euler angles have a
 ## pole straight up and straight down — exactly where the shaft exits are —
@@ -290,8 +293,10 @@ func _travel(delta: float) -> void:
 	var boosting := boost_t > 0.0
 
 	var target := _target_speed(boosting, gliding)
-	# Slow motion on the way in: the run winds down over the last stretch, so
-	# arriving is a deceleration rather than a stop at a threshold.
+	# Slow motion at the END of the way in. Winding down from seventy metres
+	# out meant the run petered out long before the chamber and you crawled
+	# the last stretch; the speed is held all the way through the doorway and
+	# the jump, and only drops as the somersault lands over the middle.
 	if phase == Phase.APPROACH:
 		var k: float = clampf(_distance_to_hub() / SLOW_FROM, 0.0, 1.0)
 		target *= lerpf(SLOWEST, 1.0, k * k)
@@ -306,14 +311,20 @@ func _travel(delta: float) -> void:
 	else:
 		_travel_shaft(delta, advanced)
 
+	# The jump is thrown AT the doorway, not short of it, and it is advanced by
+	# how far across the chamber we are rather than by a clock — so however
+	# fast the run came in, the somersault lands over the middle, which is
+	# where the wings open and the suspension takes over.
+	if phase == Phase.APPROACH and entry_span >= VAULT_SPAN_MIN:
+		if not vaulted and _distance_to_hub() <= entry_span:
+			vaulted = true
+			_runner.vault(Runner.Pose.ASCEND, true)
+		if vaulted:
+			vault_p = clampf((entry_span - _distance_to_hub()) / (entry_span - 1.0), 0.0, 1.0)
+			_runner.drive_vault(vault_p)
+
 	_runner.step(delta, speed)
 	_camera.fov = lerpf(_camera.fov, 82.0 if boosting else 70.0, clampf(delta * 6.0, 0.0, 1.0))
-
-	# vault in as the doorway passes: the runner tumbles through it with the
-	# wings stowed, then opens them as they come to rest over the well
-	if phase == Phase.APPROACH and not vaulted and _distance_to_hub() < Hub.HALF + 22.0:
-		vaulted = true
-		_runner.vault(Runner.Pose.ASCEND)
 
 	if phase == Phase.APPROACH:
 		var k := clampf(delta * 0.5, 0.0, 1.0)
@@ -338,9 +349,8 @@ func _travel_hall(delta: float, advanced: float) -> void:
 	hall.track(-travelled, grid_boost)
 	_place_in_tube(hall, Vector3(camera_x, Tuning.CAM_Y, -travelled),
 		Vector3(0, 0, -(player_x - camera_x) * 0.08))
-	var lead: float = Runner.AHEAD * (0.72 if phase == Phase.APPROACH else 1.0)
 	_runner.global_transform = Transform3D(hall.global_basis,
-		hall.to_global(Vector3(player_x, 0.0, -travelled - lead)))
+		hall.to_global(Vector3(player_x, 0.0, -travelled - _runner_lead())))
 
 	if phase != Phase.APPROACH \
 			and _patrol.step(delta, -travelled, _runner.global_position + Vector3(0, 1, 0)):
@@ -368,7 +378,19 @@ func _travel_shaft(delta: float, advanced: float) -> void:
 		Vector3(dir * PI * 0.5, 0, 0))
 	_runner.global_transform = Transform3D(
 		_camera.global_basis * Basis(Vector3.RIGHT, _runner.tilt()),
-		shaft.to_global(Vector3(cross.x, shaft_y + dir * Runner.AHEAD, cross.y)))
+		shaft.to_global(Vector3(cross.x, shaft_y + dir * _runner_lead(), cross.y)))
+
+
+## How far ahead of the camera to hold the runner. The somersault sweeps a
+## two-metre circle about the hips, and at the close-in approach lead that put
+## its boots through the lens on the last stride — so the runner is pushed out
+## over the jump and drawn back in to the hover distance as it settles.
+func _runner_lead() -> float:
+	if phase != Phase.APPROACH:
+		return Runner.AHEAD
+	if not vaulted:
+		return Runner.AHEAD * 0.72
+	return Runner.AHEAD * (lerpf(1.0, 0.78, vault_p) + 0.85 * sin(PI * vault_p))
 
 
 func _place_in_tube(tube: Node3D, local: Vector3, extra_rotation: Vector3) -> void:
@@ -397,6 +419,18 @@ func _shake_offset() -> Vector3:
 func _open_crossing() -> void:
 	phase = Phase.APPROACH
 	vaulted = false
+	vault_p = 0.0
+	# How far it is from the doorway we come in through to the point we are
+	# suspended over. A hall enters through a side wall, a climb comes up
+	# through the deck and a fall drops in through the roof, and each of those
+	# is a different distance — the jump is pinned to it.
+	match mode:
+		Mode.FLAT:
+			entry_span = Hub.HALF
+		Mode.CLIMB:
+			entry_span = Hub.HOVER_Y
+		_:
+			entry_span = Hub.CEILING - Hub.HOVER_Y
 	var forward := -_camera.global_basis.z
 	var reach := GATE_DISTANCE_FLAT if mode == Mode.FLAT else GATE_DISTANCE_SHAFT
 	var centre := _camera.global_position + forward * reach
@@ -516,7 +550,9 @@ func _enter_hub() -> void:
 	hub_timer = Tuning.HUB_TIMER
 	hover_spin = 0.0
 	hub_basis = _camera.global_basis          # carries the arrival heading
-	if not vaulted:
+	if vaulted:
+		_runner.release_vault()               # nothing drives it from here on
+	else:
 		_runner.set_pose(Runner.Pose.ASCEND)  # blended, not snapped
 
 
