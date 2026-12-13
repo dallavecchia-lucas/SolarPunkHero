@@ -76,6 +76,8 @@ var hover_spin := 0.0           ## slow weightless turn while suspended
 var hub_basis := Basis.IDENTITY
 var commit_t := 0.0
 var commit_from := Basis.IDENTITY
+var commit_y := 0.0             ## camera height when the throw was made
+var commit_lift := 0.0          ## how high above the exit deck the runner was
 var chosen_exit := 0
 var crash_t := 0.0
 var shake := 0.0
@@ -622,8 +624,13 @@ func _try_commit() -> void:
 		cross = Vector2.ZERO
 		cam_cross = Vector2.ZERO
 	_start_blend(_hub.exit_variants[chosen_exit])
-	_runner.set_pose(Runner.Pose.RUN if mode == Mode.FLAT else
-		(Runner.Pose.ASCEND if mode == Mode.CLIMB else Runner.Pose.SKYDIVE))
+	commit_y = _camera.global_position.y
+	commit_lift = 0.0
+	if mode == Mode.FLAT:
+		commit_lift = _hall().to_local(_runner.global_position).y
+		_runner.dive()        # fold, spear out, land running
+	else:
+		_runner.set_pose(Runner.Pose.ASCEND if mode == Mode.CLIMB else Runner.Pose.SKYDIVE)
 
 
 ## The grapple throw. The heading swings onto the new tube over TURN_TIME —
@@ -652,14 +659,25 @@ func _launch(delta: float) -> void:
 	# instead of being flung to one side.
 	var pos := _camera.global_position + (-basis.z) * speed * delta
 
-	# settle down to running height on the way out of a doorway
+	# Come down to running height on the dive's own clock, so the camera
+	# reaches the deck at the moment the runner's feet do. A frame-rate lerp
+	# was used here and it took a slack two seconds, which is why the runner
+	# appeared to pedal through the air on the way out.
+	var rpos := pos + (-basis.z) * Runner.AHEAD
 	if mode == Mode.FLAT:
-		var want := _hall().to_global(Vector3(0, Tuning.CAM_Y, 0)).y
-		pos.y = lerpf(pos.y, want, clampf(delta * 1.6, 0.0, 1.0))
+		var drop: float = _runner.dive_progress()
+		drop = drop * drop * (3.0 - 2.0 * drop)
+		var hall := _hall()
+		pos.y = lerpf(commit_y, hall.to_global(Vector3(0, Tuning.CAM_Y, 0)).y, drop)
+		# the runner lands ON the deck, not at the camera's eye height
+		var local := hall.to_local(rpos)
+		local.y = lerpf(commit_lift, 0.0, drop)
+		rpos = hall.to_global(local)
+		rpos.y = maxf(rpos.y, hall.to_global(Vector3.ZERO).y)
 
 	_camera.global_transform = Transform3D(basis, pos + _shake_offset())
 	_runner.global_transform = Transform3D(basis * Basis(Vector3.RIGHT, _runner.tilt()),
-		pos + (-basis.z) * Runner.AHEAD)
+		rpos)
 	_runner.step(delta, speed)
 
 	if mode == Mode.FLAT:

@@ -15,6 +15,7 @@ enum Pose { RUN, SKYDIVE, ASCEND }
 
 const AHEAD := 3.2       ## distance in front of the camera, along travel
 const MODEL_YAW := PI    ## glTF faces +Z, Godot faces -Z
+const HEIGHT := 1.7      ## the model stands this tall, origin at its soles
 
 ## Belly-to-earth skydive: arched back, arms out and bent up, knees bent.
 const POSE_SKYDIVE := {
@@ -61,6 +62,7 @@ const TILT := {Pose.RUN: 0.0, Pose.SKYDIVE: 16.0, Pose.ASCEND: -24.0}
 
 const POSE_BLEND := 0.55   ## seconds to open or stow the wings
 const VAULT_TIME := 1.6    ## seconds for the somersault into a crossing
+const DIVE_TIME := 1.35    ## seconds for the dive back out of one
 
 ## The vault, authored as four held shapes rather than a stock clip. A library
 ## tumble reads as falling over in mid-air; this is a takeoff, a tucked
@@ -119,12 +121,52 @@ const POSE_OPEN := {
 	"mixamorig_RightLeg": Vector3(-38, 0, 0),
 }
 
+## Leaving a crossing, mirrored from the vault. Suspended over the well the
+## runner is weightless with the wings out; it folds them, spears along the
+## doorway it picked, then swings its legs under and lands running. Without
+## this the pose simply flipped to RUN and the runner pedalled through the
+## air for two seconds on the way out.
+## Arms swept back against the ribs, legs straight and together behind. From
+## the chase camera that is a narrow arrow, which is the whole point — an
+## open-limbed dive seen end-on is indistinguishable from standing about.
+const POSE_DIVE := {
+	"mixamorig_Hips": Vector3(-6, 0, 0),
+	"mixamorig_Spine": Vector3(-16, 0, 0),
+	"mixamorig_Spine1": Vector3(-12, 0, 0),
+	"mixamorig_Neck": Vector3(-30, 0, 0),
+	"mixamorig_LeftArm": Vector3(0, 0, -58),
+	"mixamorig_RightArm": Vector3(0, 0, 58),
+	"mixamorig_LeftForeArm": Vector3(-18, 0, 0),
+	"mixamorig_RightForeArm": Vector3(-18, 0, 0),
+	"mixamorig_LeftUpLeg": Vector3(26, 0, -3),
+	"mixamorig_RightUpLeg": Vector3(26, 0, 3),
+	"mixamorig_LeftLeg": Vector3(-10, 0, 0),
+	"mixamorig_RightLeg": Vector3(-18, 0, 0),
+}
+## Feet planted, knees loaded, one arm down to catch the landing.
+const POSE_LAND := {
+	"mixamorig_Hips": Vector3(24, 0, 0),
+	"mixamorig_Spine": Vector3(16, 0, 0),
+	"mixamorig_Spine1": Vector3(10, 0, 0),
+	"mixamorig_Neck": Vector3(-16, 0, 0),
+	"mixamorig_LeftArm": Vector3(-12, 0, -76),
+	"mixamorig_RightArm": Vector3(28, 0, 38),
+	"mixamorig_LeftForeArm": Vector3(-26, 0, 0),
+	"mixamorig_RightForeArm": Vector3(-62, 0, 0),
+	"mixamorig_LeftUpLeg": Vector3(-54, 0, -11),
+	"mixamorig_RightUpLeg": Vector3(-32, 0, 11),
+	"mixamorig_LeftLeg": Vector3(76, 0, 0),
+	"mixamorig_RightLeg": Vector3(52, 0, 0),
+}
+
 var pose: int = Pose.RUN
 var _blend := 1.0          ## 0 = still in the old pose, 1 = fully in `pose`
 var _mesh_swapped := true
 var _vaulting := false     ## the authored somersault owns the body while true
 var _vault_t := 0.0
 var _vault_driven := false ## advanced by drive_vault() rather than by delta
+var _diving := false       ## the authored exit owns the body while true
+var _dive_t := 0.0
 var _skeleton: Skeleton3D
 var _anim: AnimationPlayer
 var _stowed: MeshInstance3D
@@ -194,6 +236,25 @@ func release_vault() -> void:
 	_vault_driven = false
 
 
+## Throw the dive out of a crossing. Owns the skeleton until it lands running.
+func dive() -> void:
+	_diving = true
+	_vaulting = false
+	_dive_t = 0.0
+	pose = Pose.RUN
+	_blend = 1.0
+	_mesh_swapped = true
+	_anim.stop()
+
+
+## How far through the dive, 0 at the throw and 1 on the landing. The launch
+## uses it to bring the camera and the runner down together.
+func dive_progress() -> float:
+	if not _diving:
+		return 1.0
+	return clampf(_dive_t / DIVE_TIME, 0.0, 1.0)
+
+
 ## Change pose. Blended over POSE_BLEND seconds unless `now` is set, because a
 ## pose that snaps in one frame is exactly the kind of jump that makes a
 ## transition read as a cut.
@@ -201,6 +262,7 @@ func set_pose(next: int, now: bool = false) -> void:
 	if next == pose and not now:
 		return
 	_vaulting = false
+	_diving = false
 	pose = next
 	_blend = 1.0 if now else 0.0
 	_mesh_swapped = false
@@ -233,6 +295,9 @@ func step(delta: float, speed: float) -> void:
 
 	if _vaulting:
 		_step_vault(0.0 if _vault_driven else delta)
+		return
+	if _diving:
+		_step_dive(delta)
 		return
 	if _blend < 1.0:
 		_blend = minf(1.0, _blend + delta / POSE_BLEND)
@@ -289,7 +354,7 @@ func _step_vault(delta: float) -> void:
 	var spin_t := clampf((t - 0.10) / 0.80, 0.0, 1.0)
 	var spun: float = spin_t * spin_t * spin_t * (spin_t * (spin_t * 6.0 - 15.0) + 10.0)
 	var turn := Basis(Vector3.RIGHT, -TAU * spun)
-	var pivot := Vector3(0, 1.7 * 0.56, 0)   # hips, in model space
+	var pivot := Vector3(0, HEIGHT * 0.56, 0)   # hips, in model space
 	# A somersault that stays at one height reads as a flip, not a jump: lift
 	# the body on a ballistic arc that peaks with the tuck, and carry it a
 	# little forward, the way a vault off a running take-off actually travels.
@@ -312,6 +377,56 @@ func _step_vault(delta: float) -> void:
 		_model.transform = Transform3D(Basis(Vector3.UP, MODEL_YAW), Vector3.ZERO)
 		_blend = 1.0
 		_mesh_swapped = true
+
+
+## Drive the exit: fold, spear out along the doorway, swing the legs under,
+## land. The pitch goes out and comes back, so the net rotation is nothing —
+## it is a dive and a recovery rather than a turn.
+func _step_dive(delta: float) -> void:
+	_dive_t += delta
+	var t := clampf(_dive_t / DIVE_TIME, 0.0, 1.0)
+
+	var from: Dictionary
+	var to: Dictionary
+	var k: float
+	if t < 0.26:
+		from = POSE_ASCEND            # the shape it was suspended in
+		to = POSE_DIVE
+		k = t / 0.26
+	elif t < 0.58:
+		from = POSE_DIVE              # held, travelling out of the doorway
+		to = POSE_DIVE
+		k = 0.0
+	elif t < 0.86:
+		from = POSE_DIVE
+		to = POSE_LAND                # legs swing under
+		k = (t - 0.58) / 0.28
+	else:
+		from = POSE_LAND
+		to = {}                       # {} is the rest pose: the run's own stance
+		k = (t - 0.86) / 0.14
+	k = k * k * (3.0 - 2.0 * k)
+	_apply_pose(_mix_tables(from, to, k), 1.0)
+
+	var pitch := -deg_to_rad(74.0)
+	if t < 0.58:
+		pitch *= smoothstep(0.0, 0.26, t)
+	else:
+		pitch *= 1.0 - smoothstep(0.58, 0.94, t)
+	var turn := Basis(Vector3.RIGHT, pitch)
+	var pivot := Vector3(0, HEIGHT * 0.56, 0)
+	_model.transform = Transform3D(turn * Basis(Vector3.UP, MODEL_YAW),
+		pivot - turn * pivot)
+
+	# the wings fold away as the body commits to the dive
+	if t >= 0.14 and _wings.visible:
+		_wings.visible = false
+		_stowed.visible = true
+
+	if t >= 1.0:
+		_diving = false
+		_model.transform = Transform3D(Basis(Vector3.UP, MODEL_YAW), Vector3.ZERO)
+		set_pose(Pose.RUN, true)
 
 
 func _mix_tables(a: Dictionary, b: Dictionary, k: float) -> Dictionary:

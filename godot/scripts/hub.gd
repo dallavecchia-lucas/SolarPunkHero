@@ -282,6 +282,22 @@ func _build_lights() -> void:
 		add_child(lamp)
 		_lamps.append(lamp)
 
+	# The corner lamps sit on the diagonals, so the four aprons — the one
+	# stretch you look straight down on the way in — were the darkest floor in
+	# the room. One lamp over each.
+	for face in FACES:
+		var dir: Vector3 = face["dir"]
+		if absf(dir.y) > 0.5:
+			continue
+		var lane := OmniLight3D.new()
+		lane.position = dir * 24.0 + Vector3(0, 7.5, 0)
+		lane.light_color = Color8(255, 198, 138)
+		lane.light_energy = 2.6
+		lane.omni_range = 26.0
+		lane.shadow_enabled = false
+		add_child(lane)
+		_lamps.append(lane)
+
 	var well := OmniLight3D.new()
 	well.position = Vector3(0, -7.0, 0)
 	well.light_color = Color8(255, 150, 70)
@@ -467,6 +483,22 @@ func _detail_lanes(parts: Dictionary, rng: RandomNumberGenerator) -> void:
 					Vector3(3.2, 0.1, span / 5.0 - 0.5), basis)
 				_box(st, axis + basis * Vector3(s * 8.7, 0.13, u),
 					Vector3(3.4, 0.06, 0.18), basis)
+
+		# Down the centre, between the painted lines: alternating grate and
+		# plate panels with a drain channel through them. All of it flat, so
+		# the channel stays clear, but the deck stops being one dark sheet.
+		for k in 6:
+			var u := -span * 0.5 + span * (float(k) + 0.5) / 6.0
+			var depth := span / 6.0 - 0.45
+			if k % 2 == 0:
+				_box(walk, axis + basis * Vector3(0, 0.07, u),
+					Vector3(10.6, 0.1, depth), basis)
+			else:
+				_box(plate, axis + basis * Vector3(0, 0.07, u),
+					Vector3(10.6, 0.1, depth), basis)
+			_box(st, axis + basis * Vector3(0, 0.12, u + depth * 0.5 + 0.22),
+				Vector3(11.0, 0.07, 0.2), basis)
+		_box(st, axis + Vector3(0, 0.1, 0), Vector3(0.7, 0.16, span), basis)
 
 		# kerbs down both edges, a cable trough outside each one
 		for s in [-1.0, 1.0]:

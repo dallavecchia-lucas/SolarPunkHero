@@ -34,4 +34,22 @@ func _ready() -> void:
 	for i in 30:
 		await get_tree().process_frame
 	get_viewport().get_texture().get_image().save_png("%s/settled.png" % OUT)
+
+	# and back out again: aim at a side doorway the way a player would drag
+	# the view, throw the grapple, and sample the dive frame by frame
+	var target := -1
+	for i in Hub.FACES.size():
+		if i != main._hub.entry_face and absf((Hub.FACES[i]["dir"] as Vector3).y) < 0.5:
+			target = i
+			break
+	var dir: Vector3 = Hub.FACES[target]["dir"]
+	for i in 48:
+		main.aim_at(dir, 0.08)
+		await get_tree().process_frame
+	main._try_commit()
+	for i in 44:
+		if i % 3 == 0:
+			get_viewport().get_texture().get_image().save_png(
+				"%s/out%02d.png" % [OUT, i / 3])
+		await get_tree().process_frame
 	get_tree().quit()
