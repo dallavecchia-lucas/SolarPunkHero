@@ -39,19 +39,37 @@ func _crossing(name: String, face: int) -> void:
 			if i != main._hub.entry_face and absf((Hub.FACES[i]["dir"] as Vector3).y) < 0.5:
 				target = i
 				break
-	# turn the view the way a player would drag it, over about a second.
-	# Snapping yaw/pitch in one frame was a capture artefact that made the
-	# footage look like the game was cutting between angles.
-	var dir: Vector3 = Hub.FACES[target]["dir"]
-	for i in 48:
-		main.aim_at(dir, 0.08)
-		await get_tree().process_frame
+	# turn the view the way a player would drag it
+	await _steer_to(target)
 	await _wait(25)
 	_shot("%s_aimed" % name)
 	main._try_commit()
 	await _wait(200)
 	_shot("%s_out" % name)
 	_recording = ""
+
+
+## Push the stick the way a hand would: lean on it while the doorway is well
+## off to the side, let go as it comes round, and let the momentum carry the
+## last few degrees. It does not land exactly on the axis, which is the point
+## — the harness used to slerp the camera straight onto the exit vector and
+## the footage looked like a menu being swiped rather than someone looking
+## around a room.
+func _steer_to(face: int) -> void:
+	var dir: Vector3 = Hub.FACES[face]["dir"]
+	main.look_override_on = true
+	for i in 180:
+		var err: Vector2 = main.look_error(dir)
+		var push := 0.0
+		if absf(err.x) > 0.26:                      # coast the last 15 degrees
+			push = clampf(err.x * 1.3, -1.0, 1.0)
+		main.look_override = Vector2(push, clampf(err.y * 1.6, -1.0, 1.0))
+		await get_tree().process_frame
+		if push == 0.0 and main.look_vel.length() < 0.05:
+			break
+	main.look_override = Vector2.ZERO
+	await _wait(14)
+	main.look_override_on = false
 
 
 func _process(_delta: float) -> void:

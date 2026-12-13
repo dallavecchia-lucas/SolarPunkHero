@@ -32,6 +32,7 @@ const GATE_DISTANCE_FLAT := 145.0
 const GATE_DISTANCE_SHAFT := 125.0
 const SLOW_FROM := 9.0          ## where the run starts winding down
 const VAULT_SPAN_MIN := 12.0    ## shorter entries than this are not worth a flip
+const LOOK_SPIN_UP := 3.4       ## how hard the suspended look resists a change
 const SLOWEST := 0.11           ## speed multiplier at the chamber threshold
 const LAUNCH_SPEED := 1.7
 const TURN_TIME := 1.5          ## seconds to swing onto the new heading
@@ -67,8 +68,20 @@ var grid_boost := 0.0
 var hub_timer := 0.0
 var vaulted := false            ## has the entry flourish been thrown yet
 var entry_span := Hub.HALF      ## doorway-to-middle distance for this crossing
+## Where in the chamber you come to rest, measured off its deck. It is simply
+## the height you arrive at: a hall comes in at running eye height, so coming
+## to rest seven metres up meant being hoisted after the jump had landed.
+var hover_y := Hub.HOVER_Y
 var vault_p := 0.0              ## 0 at the doorway, 1 over the middle
-var hover_spin := 0.0           ## slow weightless turn while suspended
+var hover_spin := 0.0           ## how far the runner trails the camera's turn
+var look_vel := Vector2.ZERO    ## yaw/pitch rate while suspended, rad/s
+var hub_t := 0.0                ## clock for the weightless drift
+## Dev harnesses push the stick from code through these, so recorded footage
+## goes through the same momentum the player's input does. Slerping the
+## camera onto an exit vector instead is what made the captures look like a
+## menu being swiped.
+var look_override := Vector2.ZERO
+var look_override_on := false
 ## Free-look is kept as a basis, not as yaw/pitch angles. Euler angles have a
 ## pole straight up and straight down — exactly where the shaft exits are —
 ## and near it a small yaw swings the whole image around the view axis, which
@@ -428,11 +441,15 @@ func _open_crossing() -> void:
 	# is a different distance — the jump is pinned to it.
 	match mode:
 		Mode.FLAT:
+			# come to rest at the height you were running at — no hoist
+			hover_y = Tuning.CAM_Y
 			entry_span = Hub.HALF
 		Mode.CLIMB:
-			entry_span = Hub.HOVER_Y
+			hover_y = Hub.CEILING * 0.5
+			entry_span = hover_y
 		_:
-			entry_span = Hub.CEILING - Hub.HOVER_Y
+			hover_y = Hub.CEILING * 0.5
+			entry_span = Hub.CEILING - hover_y
 	var forward := -_camera.global_basis.z
 	var reach := GATE_DISTANCE_FLAT if mode == Mode.FLAT else GATE_DISTANCE_SHAFT
 	var centre := _camera.global_position + forward * reach
@@ -524,7 +541,7 @@ func _entry_face(forward: Vector3) -> int:
 
 
 func _hover_point() -> Vector3:
-	return _hub.global_position + Vector3(0, Hub.HOVER_Y, 0)
+	return _hub.global_position + Vector3(0, hover_y, 0)
 
 
 func _distance_to_hub() -> float:
@@ -540,17 +557,25 @@ func _look(yaw_step: float, pitch_step: float) -> void:
 	hub_basis = hub_basis.orthonormalized()
 
 
-## Used by the capture harness to sweep the view onto a chosen exit the way a
-## player would drag it.
-func aim_at(dir: Vector3, weight: float) -> void:
-	var want := Basis.looking_at(dir, Vector3.UP if absf(dir.y) < 0.9 else Vector3.FORWARD)
-	hub_basis = hub_basis.slerp(want, weight).orthonormalized()
+## Signed yaw and pitch from where we are looking to `dir`, in radians. The
+## dev harnesses close a loop on this to steer with the stick.
+func look_error(dir: Vector3) -> Vector2:
+	var fwd := -_camera.global_basis.z
+	var flat := Vector2(fwd.x, fwd.z)
+	var want := Vector2(dir.x, dir.z)
+	var yaw := 0.0
+	if flat.length() > 0.001 and want.length() > 0.001:
+		# a yaw of t about UP turns the (x, z) pair by -t, hence the swap
+		yaw = want.angle_to(flat)
+	return Vector2(yaw, asin(clampf(dir.y, -1.0, 1.0)) - asin(clampf(fwd.y, -1.0, 1.0)))
 
 
 func _enter_hub() -> void:
 	phase = Phase.HUB
 	hub_timer = Tuning.HUB_TIMER
 	hover_spin = 0.0
+	look_vel = Vector2.ZERO
+	hub_t = 0.0
 	hub_basis = _camera.global_basis          # carries the arrival heading
 	if vaulted:
 		_runner.release_vault()               # nothing drives it from here on
@@ -562,19 +587,37 @@ func _hover(delta: float) -> void:
 	speed = lerpf(speed, 0.0, clampf(delta * 2.5, 0.0, 1.0))
 	var pos := _camera.global_position.lerp(_hover_point(), clampf(delta * 1.8, 0.0, 1.0))
 
-	var rs := Tuning.HUB_LOOK_SPEED * delta
-	_look(-Input.get_axis("steer_left", "steer_right") * rs,
-		Input.get_axis("look_down", "look_up") * rs)
+	# Free-look with momentum. Driving the rotation straight off the stick
+	# made it start and stop dead on the frame the input did, which is what
+	# reads as a menu being swiped rather than a body turning in the air:
+	# a suspended body has to be spun up and has to be stopped.
+	var axis := Vector2(-Input.get_axis("steer_left", "steer_right"),
+		Input.get_axis("look_down", "look_up"))
+	if look_override_on:
+		axis = look_override
+	var want := axis * Tuning.HUB_LOOK_SPEED
+	look_vel = look_vel.lerp(want, clampf(delta * LOOK_SPIN_UP, 0.0, 1.0))
+	if look_vel.length() < 0.004:
+		look_vel = Vector2.ZERO
+	_look(look_vel.x * delta, look_vel.y * delta)
 
 	var basis := hub_basis
-	_camera.global_transform = Transform3D(basis, pos + _shake_offset())
+	# never perfectly still: a slow weightless drift, so the hold reads as
+	# hanging in the air rather than being clamped to a tripod
+	hub_t += delta
+	var drift := basis * Vector3(sin(hub_t * 0.37) * 0.26,
+		sin(hub_t * 0.29 + 1.3) * 0.19, 0.0)
+	_camera.global_transform = Transform3D(basis, pos + drift + _shake_offset())
 	_hub.aim(-basis.z)
 
-	# a slow turn on the spot: suspended over the well, not standing in the air
-	hover_spin += delta * 0.33
+	# The runner hangs in front of the camera and trails the turn slightly,
+	# the way something weightless swings round after you. It used to be spun
+	# on the spot by a constant, which turned with the view and against it in
+	# equal measure and read as clockwork.
+	hover_spin = lerpf(hover_spin, -look_vel.x * 0.22, clampf(delta * 2.4, 0.0, 1.0))
 	_runner.global_transform = Transform3D(
 		basis * Basis(Vector3.UP, hover_spin) * Basis(Vector3.RIGHT, _runner.tilt()),
-		pos + (-basis.z) * Runner.AHEAD * 0.78 + basis * Vector3(0, -0.35, 0))
+		pos + drift + (-basis.z) * Runner.AHEAD * 0.78 + basis * Vector3(0, -0.35, 0))
 	_runner.step(delta, Tuning.BASE_SPEED * 0.3)
 	var fk := clampf(delta * 0.8, 0.0, 1.0)
 	_env.fog_depth_end = lerpf(_env.fog_depth_end, HUB_FOG, fk)
