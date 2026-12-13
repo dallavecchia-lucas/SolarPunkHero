@@ -38,27 +38,50 @@ where.
 
 ### The level
 
+The facility is the runner's **hall**, four times over — the same architecture
+the runner crosses at speed, now played on foot: 28 m wall to wall, 19 m to the
+roof trusses, three galleries up each side, columns on a 9 m bay, pipe runs,
+the glazed ridge and the light falling through it, in the runner's own shell
+shader and its four palettes (`HallKit` builds it; `Level` lays the halls down
+and joins them with blast doors). Each hall keeps its variant's fog and air, and
+walking through a door crossfades to the next.
+
 `Level` is a list of axis-aligned boxes, and the same boxes are the collision,
 the vault targets, the cover, and the line-of-sight occluders (on the CPU and,
-mirrored per pixel, in the cone shader). Four sections, each a checkpoint:
+mirrored per pixel, in the cone shader). Raised walkways are *layers*: you stand
+on one only if you were already within a step of it, so the deck under a gallery
+stays the deck and a ramp is climbed from its foot. Each hall is a checkpoint:
 
-1. **INTAKE** — rubber matting (quiet), an ankle tripwire to hop, one sweeping
-   sentry behind waist-high crates, a grated stretch, then a **90° blind corner**
-   into a cross corridor with a pacing guard and standing water. Creeping up to
-   the corner swings the camera round it (a "peek").
-2. **MACHINE FLOOR** — the **fork** around a machinery island too tall to see over.
-   *Left / high:* a ramp to a grated catwalk, a waist laser at the top (creep
-   under it) and a camera looking down the length of the deck — EMP it and dash
-   the two seconds it is blind, or ride its sweep down the right-hand rail.
-   *Right / low:* the maintenance bay — crates, a pipe to hop, gravel, water, a
-   pacer and a sweeper.
-3. **GRATE HALL** — a loud grated floor with a rubber strip down one side, steam
-   vents as cover, a tripwire, a pacer and a corner camera.
-4. **FACTORY CORE** — a guard looping the core, another sweeping the access door.
-   Reach the door to finish; you get a rating (GHOST / SHADOW / OPERATIVE /
-   BLOWN COVER) and the run's stats.
+1. **INTAKE** (*service*) — a loading dock on rubber matting, a tripwire wall to
+   wall (hop it), rail wagons on the painted rails with a narrow sneak lane
+   behind them under the gallery, crates in the aisle and a **sweeper** looking
+   back down the hall, a **pacer** walking its width under the gantry crane, a
+   pipe bundle, then a grated trench — loud unless you take the rubber plank or
+   the quiet lane under the gallery that a **camera** watches. Container yard, a
+   leak, the door.
+2. **MACHINE FLOOR** (*cryo*) — a sentry just inside with their back to you (the
+   first takedown), then a 54 m machine down the middle **forks** the hall.
+   *High:* a ramp up onto the first gallery, a waist laser (creep under it) and a
+   camera looking back down the walkway — no guards, no cover: EMP it and run the
+   two seconds it is blind. Containers fill the floor under and beside it, so
+   the gallery is a choice, not a shortcut. *Low:* the conveyor bay — a pacer, a
+   waist-high conveyor with a sneak strip behind it, presses to duck behind,
+   gravel and a leak to keep off, a pipe to hop. A sentry where the two meet
+   watches both exits.
+3. **FOUNDRY** (*furnace*) — the deck is grating over the pits, glowing and
+   loud; steam risers stand in it like pillars. A tripwire, a pacer walking the
+   width under the crucible crane, a furnace, a slag wagon, a camera on the
+   quiet rubber lane and a quench tank on the other side that is anything but.
+4. **FACTORY CORE** (*overgrown*) — planters and trees round the core, vines
+   down the columns, a guard on a loop and one on the door. Reach the door to
+   finish; you get a rating (GHOST / SHADOW / OPERATIVE / BLOWN COVER) and the
+   run's stats.
 
-A **blast door** at the end of each section is open until a lockdown.
+A **blast door** between halls stays open until a lockdown. The chase camera sits
+low enough that the frame reaches up past the galleries to the trusses, stays
+out from under the galleries, and slides in rather than end up inside a
+container. A thumb held at the edge of the screen keeps steering that way — a
+hall is wider than a swipe.
 
 ### Vision and sound
 
@@ -116,7 +139,8 @@ scripts/stealth/
   stealth_tuning.gd   every number in the slice, in one place
   infiltration.gd     the scene: screens, the frame order, noise, lockdown, camera
   thumb.gd            the one-thumb recogniser (steer, creep, tap, release, swipes)
-  level.gd            the authored layout, its queries, and its meshes
+  hall_kit.gd         the runner's hall as a kit: shell, bays, galleries, doorways
+  level.gd            the four halls, everything on their floors, the queries
   infiltrator.gd      the player: movement, stance, vault, run/creep blend, poses
   guard.gd            three-tier AI, patrols, sweeps, investigation, pursuit
   sec_camera.gd       sweeping security cameras and their EMP state
@@ -149,19 +173,21 @@ SCRIPT=senses OUT=/tmp/senses godot --path . --fixed-fps 30 res://tools/stealth_
 ```
 
 - `nav` — the whole route with the guards stood down: hop both tripwires, take
-  the catwalk, creep under its laser, reach the core. Expect `screen=3 noticed=0`.
+  the gallery, creep under its laser, reach the core. Expect `screen=3 noticed=0`.
+- `tour` — stills from fixed spots in every hall, with draw-call counts.
 - `cqc` — creep takedown, jog takedown with carry-through, a fumbled choke into
   a won brawl, a lost brawl into a lockdown that is fought off, and a capture
   back to the checkpoint.
 - `senses` — the same line toward the sentry crouched vs standing (the crouched
   pass must read `sees=0.00`), the noise radius on each floor, a lure pulling the
-  sentry off its post, and the catwalk camera with and without an EMP.
+  sentry off its post, and the gallery camera with and without an EMP.
 
 ### Milestones
 
 | | |
 |---|---|
-| ✅ | **Movement & camera** — portrait, one thumb, lane-free steering, analog creep, release-to-vault with a 120 ms buffer, elevated chase cam, blind-corner peek |
+| ✅ | **Movement & camera** — portrait, one thumb, lane-free steering, analog creep, release-to-vault with a 120 ms buffer, elevated chase cam, peek through doors |
+| ✅ | **The halls** — the slice moved into the runner's 28 m hall architecture: four halls, four palettes, galleries as a high path, crane, wagons, furnaces, vents, overgrowth |
 | ✅ | **Vision & sound** — geometry-clipped cones with shadow wedges and posture masking, surface-dependent noise ring |
 | ✅ | **AI & lures** — three-tier guards and cameras, bouncing lures, micro-EMP, close shaves, Red Lockdown with blast doors and pursuers, checkpoints |
 | ✅ | **CQC bullet-time** — silent takedown (choke/drag, jog sweep), panic brawl (parry/strike/silence), body-anchored prompts, hit-stop, thud, punch |

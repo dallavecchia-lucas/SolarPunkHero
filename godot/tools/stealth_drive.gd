@@ -138,13 +138,16 @@ func pilot_frame(target: Vector2, creep: float) -> void:
 	var dy := clampf(want_y - _creep_px, -8.0, 8.0)
 	_creep_px += dy
 	if absf(dx) > 0.01 or absf(dy) > 0.01:
-		move_to(Vector2(clampf(_at.x + dx, 4, 176) if absf(_at.x + dx - 90) < 80 else 90.0,
-			ANCHOR.y + _creep_px))
+		# the screen edge (and its drift) only for a long reach
+		var edge := 2.0 if absf(err) > 2.5 else 22.0
+		move_to(Vector2(clampf(_at.x + dx, edge, 180.0 - edge), ANCHOR.y + _creep_px))
 
 
 ## Fly a list of [target, creep] legs; a leg is done when the target is behind.
-func fly(legs: Array, max_frames: int = 3000) -> void:
+func fly(legs: Array, max_frames: int = 2400) -> void:
 	var i := 0
+	var last: Vector2 = game.player.pos
+	var still := 0
 	for f in max_frames:
 		if i >= legs.size():
 			return
@@ -156,6 +159,14 @@ func fly(legs: Array, max_frames: int = 3000) -> void:
 			continue
 		pilot_frame(target, creep)
 		await get_tree().process_frame
+		still = still + 1 if p.pos.distance_to(last) < 0.05 and game.screen == game.Screen.PLAY else 0
+		last = p.pos
+		if still > 90:
+			log_state("  STUCK on leg %d -> (%.1f,%.1f)" % [i, target.x, target.y])
+			shot("stuck")
+			return
+		if f % 150 == 149:
+			log_state("  leg %d -> (%.1f,%.1f)" % [i, target.x, target.y])
 
 
 func quiet_guards() -> void:
@@ -218,41 +229,79 @@ func _script_intro() -> void:
 	await _wait(10)
 
 
-## The whole route with the guards stood down: flow, corners, the fork, the
-## ramps, the catwalk, the grate hall and the core. Is it navigable at all?
+## Stills from fixed spots down the route: what each hall looks like from the
+## chase camera, guards live.
+func _script_tour() -> void:
+	var l: Level = game.level
+	var spots := []
+	for i in l.halls.size():
+		var h: Dictionary = l.halls[i]
+		var d: Vector2 = h["dir"]
+		var r := Vector2(-d.y, d.x)
+		var o: Vector2 = h["origin"]
+		var length: float = h["length"]
+		for v in [6.0, length * 0.3, length * 0.6, length - 10.0]:
+			spots.append([o + d * v, d, "%d_%s_%03d" % [i, String(h["name"]).replace(" ", "_"), int(v)]])
+		spots.append([o + d * length * 0.45 + r * -11.3, d, "%d_left" % i])
+	for s in spots:
+		s[0] = l.collide(s[0], 0.34, 0.0, 1.75)
+		place(s[0], s[1])
+		game.player.feet_y = l.floor_y(s[0], 6.0)
+		game.player.global_position = game.player.world_pos()
+		for k in 20:
+			game._snap_camera()
+			await get_tree().process_frame
+		shot(s[2])
+		print("%s  fps=%d  draw=%d  objs=%d" % [s[2], Engine.get_frames_per_second(),
+			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
+			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_OBJECTS_IN_FRAME)])
+
+
+## The whole route with the guards stood down: the tripwire, the intake floor,
+## the door, the fork, up the ramp, under the laser, along the gallery and down,
+## the foundry wire, the core. Is it navigable at all?
 func _script_nav() -> void:
 	quiet_guards()
 	await grip()
 	game._begin_run()
 	game._swallow_tap = false
-	record("nav", 12)
-	var legs := [
-		[Vector2(0, -12.6), 0.0],
-	]
-	await fly(legs)
+	record("nav", 15)
+	await fly([[Vector2(0, -12.6), 0.0]])
 	lift()                                   # release: hop the tripwire
 	await _wait(14)
-	log_state("after hop")
+	log_state("after hop 1")
 	await grip()
-	legs = [
-		[Vector2(0, -44), 0.0], [Vector2(6, -51.5), 0.0], [Vector2(28, -51.5), 0.0],
-		[Vector2(33.5, -66), 0.0], [Vector2(28, -80), 0.0], [Vector2(28, -84.6), 0.0],
-		[Vector2(28, -88.0), 1.0], [Vector2(28, -110), 0.0], [Vector2(33.5, -126), 0.0],
-		[Vector2(33.5, -132.8), 0.0],
-	]
-	await fly(legs)
-	log_state("before wire 2")
-	lift()
+	await fly([
+		[Vector2(0, -60), 0.0], [Vector2(7, -66), 0.0], [Vector2(7, -74), 0.0],
+		[Vector2(0, -84), 0.0], [Vector2(0, -102), 0.0], [Vector2(4, -112), 0.0],
+		[Vector2(14.6, -121), 0.0],
+	])
+	log_state("door 0")
+	await fly([
+		[Vector2(30, -126), 0.0], [Vector2(33, -132.3), 0.0], [Vector2(53, -132.3), 0.0],
+		[Vector2(57.5, -132.3), 1.0],
+	])
+	log_state("under the laser")
+	await fly([[Vector2(80, -132.3), 0.0]])
+	log_state("on the gallery")
+	await fly([
+		[Vector2(106, -130), 0.0], [Vector2(115, -127), 0.0], [Vector2(125, -127), 0.0],
+		[Vector2(127, -138), 0.0],
+	])
+	log_state("door 1")
+	await fly([[Vector2(127, -153.6), 0.0]])
+	lift()                                   # the foundry wire
 	await _wait(14)
+	log_state("after hop 2")
 	await grip()
-	legs = [
-		[Vector2(33.5, -160), 0.0], [Vector2(27.3, -176), 0.0], [Vector2(27.3, -189), 0.0],
-		[Vector2(34, -194.5), 0.0],
-	]
-	await fly(legs)
+	await fly([
+		[Vector2(127, -219), 0.0], [Vector2(135, -232), 0.0], [Vector2(133, -243), 0.0],
+		[Vector2(127, -253.6), 0.0],
+	])
 	await _wait(30)
 	log_state("end")
-	print("screen=", game.screen, " noticed=", game.stats["noticed"])
+	print("screen=", game.screen, " noticed=", game.stats["noticed"], " route=",
+		game.level.total_length())
 	stop()
 	shot("nav_end")
 
@@ -341,10 +390,10 @@ func _guard_line(tag: String, g: Guard) -> void:
 # ---- CQC: chokehold, jog sweep, a slipped takedown, a lost brawl -----------------
 func _script_cqc() -> void:
 	await _hook()
-	# A. creep up behind the cross-corridor pacer: chokehold + drag
+	# A. creep up behind the conveyor-bay pacer: chokehold + drag
 	print("== A: creep takedown")
-	var g := stage(1, Vector2(12.0, -51.8))
-	place(Vector2(9.2, -51.8), Vector2(1, 0))
+	var g := stage(3, Vector2(50.0, -110.8))
+	place(Vector2(47.2, -110.8), Vector2(1, 0))
 	await regrip()
 	game.lure_charges = 1
 	var got := await chase(func(): return g.pos, 1.0, func(): return game.cqc.active, 600)
@@ -362,9 +411,9 @@ func _script_cqc() -> void:
 	# B. jog straight into the back of him: one sweep, carry on running
 	print("== B: jog takedown")
 	await _wait(20)
-	g = stage(1, Vector2(21.0, -51.8))
-	g._route = [Vector2(21.0, -51.8), Vector2(34.0, -51.8)]   # a long walk away, on dry concrete
-	place(Vector2(15.9, -51.8), Vector2(1, 0))
+	g = stage(3, Vector2(50.0, -110.8))
+	g._route = [Vector2(50.0, -110.8), Vector2(57.5, -110.8)]  # a walk away, on dry concrete
+	place(Vector2(44.9, -110.8), Vector2(1, 0))
 	await regrip()
 	got = await chase(func(): return g.pos, 0.0, func(): return game.cqc.active, 300)
 	print("  engaged=", got, " kind=", game.cqc.kind, " momentum=", game.cqc.momentum,
@@ -378,8 +427,8 @@ func _script_cqc() -> void:
 	# C. creep in, fumble the choke: he breaks free into a brawl; win it
 	print("== C: slipped takedown -> brawl")
 	await _wait(30)
-	g = stage(1, Vector2(12.0, -51.8))
-	place(Vector2(9.2, -51.8), Vector2(1, 0))
+	g = stage(3, Vector2(50.0, -110.8))
+	place(Vector2(47.2, -110.8), Vector2(1, 0))
 	await regrip()
 	got = await chase(func(): return g.pos, 1.0, func(): return game.cqc.active, 600)
 	await fight("C", [0])
@@ -389,8 +438,8 @@ func _script_cqc() -> void:
 	# D. walk into the sentry's face: bump/radio brawl, lose it -> lockdown
 	print("== D: lost brawl -> lockdown")
 	await _wait(40)
-	g = stage(0, Vector2(1.6, -35.0))
-	place(Vector2(1.4, -29.0), Vector2(0, -1))
+	g = stage(0, Vector2(4.0, -45.0))
+	place(Vector2(4.0, -39.0), Vector2(0, -1))
 	await regrip()
 	got = await chase(func(): return g.pos, 0.0, func(): return game.cqc.active, 300)
 	print("  engaged=", got, " reason=", game.cqc.reason)
@@ -407,7 +456,7 @@ func _script_cqc() -> void:
 			print("  pursuer contact: ", game.cqc.reason)
 			await fight("D_p%d" % game.stats["brawls"], [], false)
 			await regrip()
-		pilot_frame(Vector2(33.5, -66.0) if game.player.pos.y < -50 else Vector2(0, -52), 0.0)
+		pilot_frame(Vector2(0.0, game.player.pos.y - 20.0), 0.0)
 		await get_tree().process_frame
 		t += 1
 		if t % 60 == 0:
@@ -421,8 +470,8 @@ func _script_cqc() -> void:
 	print("== E: capture")
 	await _wait(20)
 	game.armor = 1
-	g = stage(0, Vector2(1.6, -35.0))
-	place(Vector2(1.4, -29.0), Vector2(0, -1))
+	g = stage(0, Vector2(4.0, -45.0))
+	place(Vector2(4.0, -39.0), Vector2(0, -1))
 	await regrip()
 	got = await chase(func(): return g.pos, 0.0, func(): return game.cqc.active, 300)
 	await fight("E", [0, 1, 2, 3], false)
@@ -438,18 +487,17 @@ func _script_cqc() -> void:
 func _script_senses() -> void:
 	await _hook()
 	# posture masking: the same line toward the sentry's crate, crouched vs stood
-	print("== posture masking behind the crate at (1.5,-26)")
-	var g := stage(0, Vector2(1.6, -35.0))
-	g.facing = Vector2(0, 1)
-	g._sweep = 0.0
+	print("== posture masking behind the crate at (2,-25.5)")
+	var g: Guard
 	for stance in [1.0, 0.0]:
-		g.reset()
+		g = stage(0, Vector2(2.0, -34.0))
+		g.facing = Vector2(0, 1)
+		g._look_dir = g.facing
 		g._sweep = 0.0
-		g.cone.visible = true
-		place(Vector2(1.5, -22.6), Vector2(0, -1))
+		place(Vector2(2.0, -22.6), Vector2(0, -1))
 		await regrip()
 		for f in 30:
-			pilot_frame(Vector2(1.5, -40), stance)
+			pilot_frame(Vector2(2.0, -40), stance)
 			await get_tree().process_frame
 			if f % 6 == 0:
 				_guard_line("  stance=%.0f z=%.1f" % [stance, game.player.pos.y], g)
@@ -460,12 +508,12 @@ func _script_senses() -> void:
 	# noise by surface: ring radius at a jog and at a creep on each floor
 	print("== noise ring by surface")
 	quiet_guards()
-	for spot in [[Vector2(0, -4), "rubber"], [Vector2(0, -20), "concrete"],
-			[Vector2(0, -41), "grate"], [Vector2(10.6, -51.5), "water"],
-			[Vector2(39.5, -87.6), "gravel"]]:
+	for spot in [[Vector2(0, -6), "rubber"], [Vector2(0, -20), "concrete"],
+			[Vector2(-4, -74), "grate"], [Vector2(6, -98), "water"],
+			[Vector2(58.5, -111), "gravel"]]:
 		for stance in [0.0, 1.0]:
 			var at: Vector2 = spot[0]
-			var dir := Vector2(0, -1) if at.x < 5 or at.x > 38 else Vector2(1, 0)
+			var dir := Vector2(1, 0) if at.x > 20 else Vector2(0, -1)
 			place(at, dir)
 			await regrip()
 			for f in 18:
@@ -480,11 +528,11 @@ func _script_senses() -> void:
 
 	# a lure past the sentry: it should walk off to the clank
 	print("== lure distraction")
-	g = stage(0, Vector2(1.6, -35.0))
-	place(Vector2(-0.4, -17.0), Vector2(0, -1))
+	g = stage(0, Vector2(4.0, -45.0))
+	place(Vector2(-3.5, -18.0), Vector2(0, -1))
 	await regrip()
 	for f in 8:
-		pilot_frame(Vector2(-0.4, -40), 1.0)
+		pilot_frame(Vector2(-3.5, -40), 1.0)
 		await get_tree().process_frame
 	lift()
 	await _wait(2)
@@ -493,47 +541,51 @@ func _script_senses() -> void:
 	record("lure", 6)
 	await grip()
 	for f in 120:
-		pilot_frame(Vector2(-2.0, -40), 1.0)
+		pilot_frame(Vector2(-3.5, -40), 1.0)
 		await get_tree().process_frame
 		if f % 20 == 0:
 			_guard_line("  lure f=%d" % f, g)
 	stop()
 	lift()
 
-	# the EMP: creep under the catwalk laser, throw at the camera, dash past
-	print("== EMP on the catwalk camera")
+	# the EMP: up on the gallery, creep under the laser, throw at the camera,
+	# dash past in the two seconds it is blind
+	print("== EMP on the gallery camera")
 	quiet_guards()
-	var cam: SecCamera = game.cams[0]
+	var cam: SecCamera = game.cams[1]
 	cam.reset()
-	place(Vector2(29.0, -82.0), Vector2(0, -1))
+	place(Vector2(51.0, -132.3), Vector2(1, 0))
 	await regrip()
-	await chase(Vector2(29.0, -110), 1.0, func(): return game.player.pos.y < -88.0, 200)
+	await chase(Vector2(100.0, -132.3), 1.0, func(): return game.player.pos.x > 56.5, 200)
 	print("  under the laser: tripped=", game.level.lasers.filter(
 		func(l): return float(l["cooldown"]) > 0.0).size(), " cam state=", cam.state,
 		" feet_y=", game.player.feet_y)
+	# up to six metres short of its cone, then throw and run
+	await chase(Vector2(100.0, -132.3), 0.0, func(): return game.player.pos.x > 65.0, 200)
 	lift()
 	await _wait(1)
 	await tap(Vector2(90, 240))
 	record("emp", 6)
 	await grip()
-	for f in 120:
-		pilot_frame(Vector2(29.6, -112), 0.0)
+	for f in 150:
+		pilot_frame(Vector2(100.0, -132.3), 0.0)
 		await get_tree().process_frame
 		if f % 10 == 0:
-			print("  emp f=%d cam state=%d aware=%.2f emp_t=%.2f z=%.1f lock=%s" % [f, cam.state,
-				cam.awareness, cam.emp_t, game.player.pos.y, str(game.lockdown)])
+			print("  emp f=%d cam state=%d aware=%.2f emp_t=%.2f x=%.1f y=%.2f lock=%s" % [f,
+				cam.state, cam.awareness, cam.emp_t, game.player.pos.x, game.player.feet_y,
+				str(game.lockdown)])
 	stop()
 	log_state("emp end")
 	lift()
 
 	# no EMP: the same catwalk jogged — the camera should go amber then red
-	print("== catwalk camera, no EMP, jogging")
+	print("== gallery camera, no EMP, jogging")
 	game._end_lockdown(true)
 	cam.reset()
-	place(Vector2(29.0, -87.0), Vector2(0, -1))
+	place(Vector2(57.0, -132.3), Vector2(1, 0))
 	await regrip()
-	for f in 90:
-		pilot_frame(Vector2(29.0, -110), 0.0)
+	for f in 160:
+		pilot_frame(Vector2(100.0, -132.3), 0.0)
 		await get_tree().process_frame
 		if f % 10 == 0:
 			print("  cam f=%d state=%d aware=%.2f lock=%s" % [f, cam.state, cam.awareness,

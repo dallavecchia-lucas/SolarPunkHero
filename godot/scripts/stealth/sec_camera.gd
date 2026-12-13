@@ -68,7 +68,8 @@ func _ready() -> void:
 
 	cone = VisionCone.new()
 	add_child(cone)
-	cone.setup(level, StealthTuning.CAMERA_RANGE, StealthTuning.CAMERA_HALF_DEG)
+	cone.setup(level, float(spec.get("range", StealthTuning.CAMERA_RANGE)), StealthTuning.CAMERA_HALF_DEG)
+	cone.set_limits(spec.get("clip", Rect2()), float(spec.get("near", 0.08)))
 	reset()
 
 
@@ -159,8 +160,8 @@ func think(delta: float) -> String:
 	if state == State.SWEEP and awareness > 0.0:
 		tint = tint.lerp(StealthTuning.COL_SUSPECT, clampf(awareness / StealthTuning.AWARE_SUSPECT, 0.0, 1.0))
 	var on := 0.0 if state == State.DISABLED else 1.0
-	cone.aim(eye(), facing, StealthTuning.CAMERA_HALF_DEG, StealthTuning.CAMERA_RANGE,
-		float(spec["floor"]), tint, on)
+	cone.aim(eye(), facing, StealthTuning.CAMERA_HALF_DEG,
+		float(spec.get("range", StealthTuning.CAMERA_RANGE)), float(spec["floor"]), tint, on)
 	var flick := 0.5 + 0.5 * sin(_t * 40.0)
 	_lens.albedo_color = tint if on > 0.0 else Color8(80, 160, 255) * flick
 	return out

@@ -6,7 +6,8 @@ extends Node
 ## the thumb moves:
 ##
 ##   drag left/right  steering, as a slider — the character moves laterally by
-##                    however far the thumb does
+##                    however far the thumb does; held at a screen edge, it
+##                    keeps drifting that way
 ##   drag down        the stance. Distance below where the thumb landed is the
 ##                    creep, 0..1. The anchor follows the thumb UP, so pushing
 ##                    forward always restores the jog immediately.
@@ -117,9 +118,19 @@ func _read_swipe() -> void:
 
 
 ## Advance the real-time clock. Fires a buffered release once its window has
-## passed without the thumb coming back.
+## passed without the thumb coming back, and keeps a thumb that has been slid
+## to the edge of the screen steering that way.
 func tick(real_dt: float) -> void:
 	clock += real_dt
+	if down and not combat:
+		var width := get_viewport().get_visible_rect().size.x
+		var drift := StealthTuning.EDGE_DRIFT / StealthTuning.STEER_M_PER_PX * real_dt
+		# only a thumb that travelled there: one that landed on the edge is not
+		# asking to go anywhere yet
+		if pos.x < StealthTuning.EDGE_PX and _down_pos.x - pos.x > 8.0:
+			_steer_px -= drift
+		elif pos.x > width - StealthTuning.EDGE_PX and pos.x - _down_pos.x > 8.0:
+			_steer_px += drift
 	if _release_at >= 0.0 and clock >= _release_at:
 		_release_at = -1.0
 		if not down and not combat:

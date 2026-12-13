@@ -1,9 +1,25 @@
 class_name Level
 extends Node3D
-## Phase 1: Infiltration to Factory Core. The facility, as data and geometry.
+## Phase 1: Infiltration to Factory Core — the facility, as data and geometry.
+##
+## The facility is the runner's hall, four times over: 28 m wall to wall, 19 m
+## to the roof trusses, galleries stacked up both sides, columns on a 9 m bay
+## (HallKit builds all of that, in the runner's own shader and palettes). The
+## halls are joined by blast doors, and what is on their floors is what the
+## stealth is played against:
+##
+##   INTAKE         a tripwire, rail wagons with a sneak lane behind them, a
+##                  sweeper and a pacer, a grated trench a camera watches
+##   MACHINE FLOOR  a sentry to take from behind, then a fork round a 60 m
+##                  machine: up onto the gallery (a laser and a camera, no
+##                  guards) or along the conveyor bay (a pacer, loud floors)
+##   FOUNDRY        glowing grates over the pits, steam vents to hide behind,
+##                  a tripwire, a pacer and a camera on the quiet lane
+##   FACTORY CORE   planters and trees round the core, a guard on a loop and
+##                  one on the door
 ##
 ## Everything solid is an axis-aligned box with a bottom and a top — walls,
-## crates, pillars, machinery, vents, doors. That one shape answers all four
+## columns, crates, wagons, machinery, doors. That one shape answers all four
 ## questions the game asks of the world, with the same numbers each time:
 ##
 ##   collision   a circle pushed out of every box that stands at its height
@@ -12,25 +28,34 @@ extends Node3D
 ##               cone shader runs per pixel, so the cone on the floor IS the
 ##               detection volume — no invisible hitbox
 ##   cover       tall boxes cut a wedge out of a cone; waist-high ones only
-##               hide you while you creep, because a crouched head is below
-##               the line the guard's eye draws over them
+##               hide you while you creep
 ##   vaulting    a low box ahead is something a release can clear
 ##
-## Forward is not a track. FLOW zones give the heading the run wants at any
-## point — a fixed direction down a corridor, or a point to make for round a
-## corner or at a fork — and the runner turns onto it at a limited rate, so a
-## corner taken at a jog swings wide and a fork is chosen by where you are
-## standing when it opens.
+## Raised walkways are LAYERS: a height zone is only stood on by something
+## that was already within a step of it, so the deck under a gallery stays the
+## deck, and a ramp is climbed from its foot rather than stepped onto halfway.
 ##
-## Forward is -Z, as everywhere else in the project.
+## Forward is not a track. FLOW zones give the heading the run wants at any
+## point — a direction down a hall, or a point to make for at a door or a fork
+## — and the runner turns onto it at a limited rate. Across a hall you are
+## free: 28 m of it.
+##
+## Authoring is in each hall's own frame — u across (positive to the right of
+## the way in), v along — and every box becomes a world AABB, which works
+## because halls only ever face along an axis.
 
-const WALL_H := 4.5
+const DOOR_H := 6.0
+const GAL_Y := 4.8                ## the first gallery, where the high path runs
+const CELL := 24.0                ## prop meshes are batched per cell, so each
+                                  ## stays within reach of only a few lamps
+const VAULTABLE := ["crate", "pipe", "drum", "conveyor", "planter"]
 
-## Solid boxes: {min: Vector2(x, z), max: Vector2, y0, y1, kind, vault}
+## Solid boxes: {min: Vector2(x, z), max, y0, y1, kind, vault, open, see}
 var boxes: Array = []
-var doors: Array = []           ## {box, node, section, closed, t}
+var halls: Array = []
+var doors: Array = []           ## {box, node, section, closed, t, h}
 var lasers: Array = []          ## {a, b, floor, y0, y1, node, kind}
-var heights: Array = []         ## {rect, y0, y1, axis_from, axis_to}
+var heights: Array = []         ## {rect, y0, y1, axis, from, to}
 var surfaces: Array = []        ## {rect, kind}
 var flow: Array = []            ## {rect, type, ...}
 var peeks: Array = []           ## {rect, point}
@@ -43,229 +68,415 @@ var lights: Array = []
 var goal := Rect2()
 var core_pos := Vector3.ZERO
 
+var _h: Dictionary = {}          ## the hall being authored
+var _kit: HallKit
 var _mats := {}
+var _parts := {}                 ## "material|cell" -> [SurfaceTool, material key]
+var _signs: Array = []
+var _extras: Array = []          ## nodes made while authoring, added in _build
 
 
 func _ready() -> void:
+	_kit = HallKit.new()
 	_author()
 	_build()
 
 
-# ---- authoring --------------------------------------------------------------
+# ---- the hall frame ------------------------------------------------------------
 static func _r(x0: float, x1: float, z0: float, z1: float) -> Rect2:
 	return Rect2(minf(x0, x1), minf(z0, z1), absf(x1 - x0), absf(z1 - z0))
 
 
-func _box(x0: float, x1: float, z0: float, z1: float, h: float, kind: String,
-		y0: float = 0.0) -> Dictionary:
+func _w(u: float, v: float) -> Vector2:
+	var d: Vector2 = _h["dir"]
+	return (_h["origin"] as Vector2) + d * v + Vector2(-d.y, d.x) * u
+
+
+func _w3(u: float, y: float, v: float) -> Vector3:
+	var p := _w(u, v)
+	return Vector3(p.x, y, p.y)
+
+
+func _wr(u0: float, u1: float, v0: float, v1: float) -> Rect2:
+	var a := _w(u0, v0)
+	var b := _w(u1, v1)
+	return _r(a.x, b.x, a.y, b.y)
+
+
+## A direction in the hall's frame, in the world.
+func _wd(du: float, dv: float) -> Vector2:
+	var d: Vector2 = _h["dir"]
+	return (d * dv + Vector2(-d.y, d.x) * du).normalized()
+
+
+func _begin_hall(name: String, variant: int, origin: Vector2, dir: Vector2, length: float,
+		gaps: Array, skip: Array = []) -> void:
+	_h = {"name": name, "variant": variant, "origin": origin, "dir": dir, "length": length,
+		"gaps": gaps, "skip": skip}
+	_h["rect"] = _wr(-HallKit.HW, HallKit.HW, 0.0, length)
+	halls.append(_h)
+	# the shell's collision: walls (with their doorways cut) and the columns
+	var hw := HallKit.HW
+	for side in ["left", "right", "start", "end"]:
+		for p in HallKit.wall_pieces(_h, side):
+			var r: Rect2
+			match side:
+				"left":
+					r = _wr(-hw - 1.0, -hw, p[0], p[1])
+				"right":
+					r = _wr(hw, hw + 1.0, p[0], p[1])
+				"start":
+					r = _wr(p[0], p[1], -1.0, 0.0)
+				_:
+					r = _wr(p[0], p[1], length, length + 1.0)
+			_box_r(r, p[2], p[3], "wall")
+	for i in int(floor(length / HallKit.BAY)):
+		var vc := HallKit.BAY * 0.5 + i * HallKit.BAY
+		for s in [-1.0, 1.0]:
+			var cut := false
+			for g in gaps:
+				if g["side"] == ("left" if s < 0 else "right") and g["b"] > vc - 1.2 and g["a"] < vc + 1.2:
+					cut = true
+			if not cut:
+				_box_r(_wr(s * (hw - 1.2), s * hw, vc - 0.6, vc + 0.6), 0.0, HallKit.CEIL, "column")
+
+
+# ---- solids and their looks ----------------------------------------------------
+func _box_r(r: Rect2, y0: float, y1: float, kind: String, see: bool = true) -> Dictionary:
 	var b := {
-		"min": Vector2(minf(x0, x1), minf(z0, z1)),
-		"max": Vector2(maxf(x0, x1), maxf(z0, z1)),
-		"y0": y0, "y1": y0 + h, "kind": kind,
-		"vault": h <= StealthTuning.VAULT_MAX_H and kind in ["crate", "pipe"],
-		"open": false,
+		"min": r.position, "max": r.end, "y0": y0, "y1": y1, "kind": kind,
+		"vault": y1 - y0 <= StealthTuning.VAULT_MAX_H and y0 < 0.05 and kind in VAULTABLE,
+		"open": false, "see": see,
 	}
 	boxes.append(b)
 	return b
 
 
-func _crate(x: float, z: float, w: float, d: float, h: float = 1.15) -> void:
-	_box(x - w * 0.5, x + w * 0.5, z - d * 0.5, z + d * 0.5, h, "crate")
+func _hb(u0: float, u1: float, v0: float, v1: float, y1: float, kind: String,
+		y0: float = 0.0, see: bool = true) -> Dictionary:
+	return _box_r(_wr(u0, u1, v0, v1), y0, y1, kind, see)
 
 
-func _pillar(x: float, z: float, w: float, kind: String = "pillar", h: float = WALL_H) -> void:
-	_box(x - w * 0.5, x + w * 0.5, z - w * 0.5, z + w * 0.5, h, kind)
+## The SurfaceTool for one material in the cell around `at`.
+func _st(key: String, at: Vector2) -> SurfaceTool:
+	var cell := Vector2i(floori(at.x / CELL), floori(at.y / CELL))
+	var id := "%s|%d,%d" % [key, cell.x, cell.y]
+	if not _parts.has(id):
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		_parts[id] = [st, key]
+	return _parts[id][0]
 
 
-func _wall(x0: float, x1: float, z0: float, z1: float) -> void:
-	_box(x0, x1, z0, z1, WALL_H, "wall")
+func _cube(key: String, r: Rect2, y0: float, y1: float) -> void:
+	var c := r.get_center()
+	HallKit.box(_st(key, c), Vector3(c.x, (y0 + y1) * 0.5, c.y), Vector3(r.size.x, y1 - y0, r.size.y))
+
+
+## A visual-only box, in the hall's frame.
+func _vb(key: String, u0: float, u1: float, v0: float, v1: float, y0: float, y1: float) -> void:
+	_cube(key, _wr(u0, u1, v0, v1), y0, y1)
+
+
+func _cyl(key: String, u: float, v: float, radius: float, y0: float, y1: float, n: int = 10) -> void:
+	var p := _w(u, v)
+	HallKit.prism(_st(key, p), Vector3(p.x, (y0 + y1) * 0.5, p.y), radius, y1 - y0, n)
+
+
+## A box tilted in the hall's frame (ramps, braces): centre, size in (u, y, v)
+## and a pitch about u.
+func _tilted(key: String, u: float, y: float, v: float, size: Vector3, pitch: float) -> void:
+	var p := _w(u, v)
+	var yaw := Basis(Vector3.UP, atan2(-(_h["dir"] as Vector2).x, -(_h["dir"] as Vector2).y))
+	HallKit.box(_st(key, p), Vector3(p.x, y, p.y), size, yaw * Basis(Vector3.RIGHT, pitch))
+
+
+func _struct() -> String:
+	return "struct%d" % int(_h["variant"])
+
+
+func _hash(u: float, v: float) -> float:
+	return fposmod(sin(u * 12.9898 + v * 78.233) * 43758.5453, 1.0)
+
+
+func _crate(u: float, v: float, w: float = 1.4, d: float = 1.2, h: float = 1.15) -> void:
+	var r := _wr(u - w * 0.5, u + w * 0.5, v - d * 0.5, v + d * 0.5)
+	_box_r(r, 0.0, h, "crate")
+	_cube("crate" if _hash(u, v) < 0.6 else "crate_b", r, 0.0, h)
+	_cube("dark", r.grow(0.03), h - 0.14, h - 0.05)
+
+
+## Two crates, the top one set askew: tall enough to stand behind.
+func _stack(u: float, v: float) -> void:
+	var r := _wr(u - 0.8, u + 0.8, v - 0.75, v + 0.75)
+	_box_r(r, 0.0, 2.3, "stack")
+	_cube("crate", r, 0.0, 1.15)
+	_cube("dark", r.grow(0.03), 1.0, 1.1)
+	_tilted("crate_b", u + 0.1, 1.72, v - 0.05, Vector3(1.4, 1.15, 1.3), 0.0)
+
+
+## A shipping container, or a stack of them. Long along whichever side is
+## longer; corner posts and door bars read the scale at a glance.
+func _container(u0: float, u1: float, v0: float, v1: float, tiers: int = 1) -> void:
+	var tier := 2.6
+	_hb(u0, u1, v0, v1, tier * tiers, "container")
+	for t in tiers:
+		var looks := ["cont_r", "cont_b", "cont_g", "cont_y"]
+		var look: String = looks[int(_hash(u0 + t * 3.1, v0) * 4.0) % 4]
+		var y0 := t * tier
+		_vb(look, u0, u1, v0, v1, y0 + 0.02, y0 + tier - 0.02)
+		for cu in [u0, u1 - 0.18]:
+			for cv in [v0, v1 - 0.18]:
+				_vb("dark", cu - 0.01, cu + 0.19, cv - 0.01, cv + 0.19, y0, y0 + tier)
+		_vb("dark", u0 - 0.02, u1 + 0.02, v0 - 0.02, v1 + 0.02, y0 + tier - 0.12, y0 + tier)
+
+
+## A rail wagon on the painted rails: a hopper on two bogies.
+func _wagon(u0: float, u1: float, v0: float, v1: float, hot: bool = false) -> void:
+	_hb(u0, u1, v0, v1, 3.2, "wagon")
+	_vb("wagon", u0, u1, v0, v1, 0.75, 3.05)
+	_vb("dark", u0 - 0.05, u1 + 0.05, v0 - 0.05, v1 + 0.05, 3.05, 3.2)
+	for k in 4:
+		var rv := lerpf(v0 + 0.4, v1 - 0.4, float(k) / 3.0)
+		_vb("dark", u0 - 0.06, u1 + 0.06, rv - 0.1, rv + 0.1, 0.8, 3.05)
+	for bv in [v0 + 2.2, v1 - 2.2]:
+		_vb("dark", u0 + 0.3, u1 - 0.3, bv - 1.2, bv + 1.2, 0.05, 0.75)
+	if hot:
+		_vb("hot", u0 + 0.15, u1 - 0.15, v0 + 0.15, v1 - 0.15, 3.0, 3.12)
+
+
+func _drum(u: float, v: float) -> void:
+	_hb(u - 0.43, u + 0.43, v - 0.43, v + 0.43, 1.0, "drum")
+	var look := "drum" if _hash(u, v) < 0.55 else "drum_r"
+	_cyl(look, u, v, 0.42, 0.0, 1.0)
+	_cyl("dark", u, v, 0.44, 0.3, 0.36)
+	_cyl("dark", u, v, 0.44, 0.68, 0.74)
+
+
+## A low pipe bundle laid across the floor: vault it, or walk round.
+func _pipe(u0: float, u1: float, v0: float, v1: float, h: float = 0.6) -> void:
+	_hb(u0, u1, v0, v1, h, "pipe")
+	var along_u := absf(u1 - u0) > absf(v1 - v0)
+	var span := absf(u1 - u0) if along_u else absf(v1 - v0)
+	var mid_u := (u0 + u1) * 0.5
+	var mid_v := (v0 + v1) * 0.5
+	var t := (absf(v1 - v0) if along_u else absf(u1 - u0)) * 0.5
+	for k in 2:
+		var off := lerpf(-t * 0.5, t * 0.5, float(k))
+		if along_u:
+			_vb("pipe", u0, u1, mid_v + off - t * 0.45, mid_v + off + t * 0.45, 0.0, h * (0.85 + 0.15 * k))
+		else:
+			_vb("pipe", mid_u + off - t * 0.45, mid_u + off + t * 0.45, v0, v1, 0.0, h * (0.85 + 0.15 * k))
+	for k in int(span / 2.2) + 1:
+		var at := -span * 0.5 + 0.4 + k * 2.2
+		if along_u:
+			_vb("dark", mid_u + at - 0.08, mid_u + at + 0.08, v0 - 0.08, v1 + 0.08, 0.0, h + 0.06)
+		else:
+			_vb("dark", u0 - 0.08, u1 + 0.08, mid_v + at - 0.08, mid_v + at + 0.08, 0.0, h + 0.06)
+
+
+## A steam vent: a riser to hide behind, glowing at the grille, venting.
+func _vent(u: float, v: float, hot: bool) -> void:
+	_hb(u - 0.7, u + 0.7, v - 0.7, v + 0.7, 5.5, "vent")
+	_vb("vent", u - 0.7, u + 0.7, v - 0.7, v + 0.7, 0.0, 5.2)
+	_vb("dark", u - 0.8, u + 0.8, v - 0.8, v + 0.8, 5.2, 5.5)
+	_vb("hot" if hot else "glow_c", u - 0.72, u + 0.72, v - 0.72, v + 0.72, 0.7, 1.1)
+	_steam(u, v, 5.5, 13.0)
+	if hot:
+		lights.append({"pos": _w3(u, 1.0, v), "color": Color8(255, 130, 60), "range": 6.0,
+			"energy": 1.4})
+
+
+func _steam(u: float, v: float, y0: float, y1: float) -> void:
+	var st := _st("steam", _w(u, v))
+	var p := _w(u, v)
+	for a in [0.0, PI * 0.5]:
+		var dx := cos(a) * 0.9
+		var dz := sin(a) * 0.9
+		var quad := [Vector3(p.x - dx, y0, p.y - dz), Vector3(p.x + dx, y0, p.y + dz),
+			Vector3(p.x + dx * 2.6, y1, p.y + dz * 2.6), Vector3(p.x - dx * 2.6, y1, p.y - dz * 2.6)]
+		var uvs := [Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0)]
+		for i in [0, 1, 2, 0, 2, 3]:
+			st.set_uv(uvs[i])
+			st.add_vertex(quad[i])
+
+
+## A press: heavy base, two columns, the ram hung between them.
+func _press(u0: float, u1: float, v0: float, v1: float) -> void:
+	_hb(u0, u1, v0, v1, 4.2, "press")
+	_vb("machine", u0, u1, v0, v1, 0.0, 1.0)
+	_vb("hazard", u0 - 0.02, u1 + 0.02, v0 - 0.02, v1 + 0.02, 0.9, 1.05)
+	_vb("dark", u0, u0 + 0.35, v0, v1, 1.0, 4.2)
+	_vb("dark", u1 - 0.35, u1, v0, v1, 1.0, 4.2)
+	_vb("machine", u0, u1, v0, v1, 3.5, 4.2)
+	_vb("pipe", u0 + 0.5, u1 - 0.5, v0 + 0.2, v1 - 0.2, 2.2, 3.5)
+
+
+## A conveyor: waist-high, so it hides a creep and nothing else.
+func _conveyor(u0: float, u1: float, v0: float, v1: float) -> void:
+	_hb(u0, u1, v0, v1, 1.05, "conveyor")
+	_vb("belt", u0 + 0.1, u1 - 0.1, v0, v1, 0.85, 1.0)
+	_vb("dark", u0, u0 + 0.12, v0, v1, 0.75, 1.05)
+	_vb("dark", u1 - 0.12, u1, v0, v1, 0.75, 1.05)
+	var n := int(absf(v1 - v0) / 3.0)
+	for k in n + 1:
+		var lv := lerpf(minf(v0, v1) + 0.2, maxf(v0, v1) - 0.2, float(k) / maxf(n, 1))
+		_vb("dark", u0 + 0.05, u1 - 0.05, lv - 0.1, lv + 0.1, 0.0, 0.8)
+		if k < n and _hash(lv, u0) < 0.6:
+			var pu := (u0 + u1) * 0.5
+			_vb("crate_b" if k % 2 == 0 else "crate", pu - 0.4, pu + 0.4, lv + 1.0, lv + 1.8, 1.0, 1.35)
+
+
+func _planter(u: float, v: float, w: float, d: float) -> void:
+	_hb(u - w * 0.5, u + w * 0.5, v - d * 0.5, v + d * 0.5, 1.0, "planter")
+	_vb("planter", u - w * 0.5, u + w * 0.5, v - d * 0.5, v + d * 0.5, 0.0, 0.95)
+	_vb("soil", u - w * 0.5 + 0.1, u + w * 0.5 - 0.1, v - d * 0.5 + 0.1, v + d * 0.5 - 0.1, 0.95, 1.0)
+	for k in 4:
+		var bu := u + (_hash(u + k, v) - 0.5) * (w - 0.5)
+		var bv := v + (_hash(v + k, u) - 0.5) * (d - 0.5)
+		var s := 0.35 + _hash(bu, bv) * 0.3
+		_vb("leaf" if k % 2 == 0 else "leaf2", bu - s, bu + s, bv - s, bv + s, 0.9, 1.3 + s)
+
+
+## A tree in a raised bed: the trunk stops a cone, the canopy is only leaves.
+func _tree(u: float, v: float) -> void:
+	_hb(u - 1.1, u + 1.1, v - 1.1, v + 1.1, 0.7, "planter")
+	_hb(u - 0.35, u + 0.35, v - 0.35, v + 0.35, 7.0, "trunk")
+	_vb("planter", u - 1.1, u + 1.1, v - 1.1, v + 1.1, 0.0, 0.7)
+	_vb("soil", u - 1.0, u + 1.0, v - 1.0, v + 1.0, 0.7, 0.74)
+	_vb("trunk", u - 0.3, u + 0.3, v - 0.3, v + 0.3, 0.7, 7.0)
+	# the crown stays above the chase camera and under the second gallery
+	for k in 8:
+		var cu := u + (_hash(u + k * 1.7, v) - 0.5) * 3.2
+		var cv := v + (_hash(v + k * 2.3, u) - 0.5) * 3.6
+		var cy := 6.3 + _hash(cu, cv) * 1.5
+		var s := 0.8 + _hash(cv, cu) * 0.6
+		_vb("leaf" if k % 3 else "leaf2", cu - s, cu + s, cv - s, cv + s, cy - s * 0.8, cy + s * 0.8)
+
+
+## Vines down a column, for the overgrown hall.
+func _vines(u: float, v: float) -> void:
+	var s := signf(u)
+	for k in 6:
+		var y0 := 0.4 + _hash(v, k) * 12.0
+		var len := 1.5 + _hash(k, v) * 4.0
+		var off := (_hash(k * 3.0, v) - 0.5) * 1.0
+		_vb("leaf", u - s * 0.7 - 0.12, u - s * 0.7 + 0.12, v + off - 0.25, v + off + 0.25,
+			y0, minf(y0 + len, 18.0))
+
+
+func _furnace(u0: float, u1: float, v0: float, v1: float) -> void:
+	_hb(u0, u1, v0, v1, 5.5, "furnace")
+	_vb("furnace", u0, u1, v0, v1, 0.0, 5.5)
+	_vb("dark", u0 - 0.1, u1 + 0.1, v0 - 0.1, v1 + 0.1, 5.2, 5.6)
+	# the mouth, on the side that faces the middle of the hall
+	var face := u0 if absf(u0) < absf(u1) else u1
+	var out := -0.06 if face == u0 else 0.06
+	var mv := (v0 + v1) * 0.5
+	_vb("hot", face + out - 0.04, face + out + 0.04, mv - 1.6, mv + 1.6, 0.8, 2.8)
+	_vb("hazard", face + out * 2.0 - 0.05, face + out * 2.0 + 0.05, mv - 2.0, mv + 2.0, 2.8, 3.1)
+	var cu := (u0 + u1) * 0.5
+	_vb(_struct(), cu - 0.8, cu + 0.8, mv - 0.8, mv + 0.8, 5.6, HallKit.CEIL)
+	lights.append({"pos": _w3(face + out * 30.0, 1.8, mv), "color": Color8(255, 120, 50),
+		"range": 11.0, "energy": 2.4})
+
+
+## The gantry crane: runway, bridge, trolley, and whatever it is carrying.
+func _crane(v: float, hook_u: float, load: String) -> void:
+	var y := 13.2
+	var s := _struct()
+	_vb(s, -13.6, 13.6, v - 0.45, v + 0.45, y - 0.45, y + 0.45)
+	_vb("hazard", -13.6, 13.6, v - 0.47, v - 0.43, y - 0.4, y + 0.4)
+	for side in [-1.0, 1.0]:
+		_vb(s, side * 13.6 - 0.6, side * 13.6 + 0.6, v - 1.8, v + 1.8, y - 0.8, y + 0.2)
+	_vb("dark", hook_u - 1.0, hook_u + 1.0, v - 1.0, v + 1.0, y - 1.3, y - 0.45)
+	var bottom := 8.4
+	for du in [-0.35, 0.35]:
+		_vb("dark", hook_u + du - 0.04, hook_u + du + 0.04, v - 0.04, v + 0.04, bottom, y - 1.3)
+	_vb("hazard", hook_u - 0.45, hook_u + 0.45, v - 0.3, v + 0.3, bottom - 0.6, bottom)
+	match load:
+		"container":
+			_vb("cont_y", hook_u - 3.0, hook_u + 3.0, v - 1.22, v + 1.22, bottom - 3.4, bottom - 0.8)
+			_vb("dark", hook_u - 3.02, hook_u + 3.02, v - 1.24, v + 1.24, bottom - 0.92, bottom - 0.8)
+		"crucible":
+			_cyl("furnace", hook_u, v, 1.6, bottom - 3.2, bottom - 0.6, 12)
+			_cyl("hot", hook_u, v, 1.35, bottom - 0.66, bottom - 0.58, 12)
+			lights.append({"pos": _w3(hook_u, bottom - 1.0, v), "color": Color8(255, 140, 60),
+				"range": 10.0, "energy": 1.6})
+
+
+## A raised walkway's ramp along v, from y0 to y1. Three things: the floor
+## zone that carries you up, the body under it that a deck-level walker bumps
+## into instead of stepping onto it halfway, and the railing on the open side
+## that keeps you on it. The railing and the body under it are not sight
+## blockers: they would only add slivers of shadow, and the cone shader takes
+## a limited number of boxes.
+func _ramp(u0: float, u1: float, v0: float, v1: float, y0: float, y1: float, rail_u: float) -> void:
+	var r := _wr(u0, u1, v0, v1)
+	var axis := 0 if absf((_h["dir"] as Vector2).x) > 0.5 else 1
+	heights.append({"rect": r, "y0": y0, "y1": y1, "axis": axis,
+		"from": _w(0, v0)[axis], "to": _w(0, v1)[axis]})
+	var seg := 3.0
+	var n := int(ceil(absf(v1 - v0) / seg))
+	for k in n:
+		var va := v0 + (v1 - v0) * float(k) / n
+		var vb := v0 + (v1 - v0) * float(k + 1) / n
+		var ha := lerpf(y0, y1, float(k) / n)
+		var hb := lerpf(y0, y1, float(k + 1) / n)
+		var lo := minf(ha, hb)
+		var hi := maxf(ha, hb)
+		if lo > 0.4:
+			_hb(u0, u1, va, vb, lo, "under", 0.0, false)
+		# no railing over the bottom few metres: a ramp can be joined from the
+		# side where it is still only a step up
+		if hi > StealthTuning.STEP_UP * 2.0:
+			_hb(rail_u - 0.08, rail_u + 0.08, va, vb, lo + 1.4, "rail", lo + 0.15, false)
+	# the slab itself, and its railing and legs
+	var length := absf(v1 - v0)
+	var rise := y1 - y0
+	var mid_v := (v0 + v1) * 0.5
+	var pitch := atan2(rise, length) * signf(v1 - v0)
+	var slab := Vector3(absf(u1 - u0), 0.3, sqrt(length * length + rise * rise))
+	_tilted("walk%d" % int(_h["variant"]), (u0 + u1) * 0.5, (y0 + y1) * 0.5 - 0.15, mid_v, slab, pitch)
+	_tilted(_struct(), rail_u, (y0 + y1) * 0.5 + 1.05, mid_v, Vector3(0.1, 0.1, slab.z), pitch)
+	_tilted(_struct(), rail_u, (y0 + y1) * 0.5 + 0.55, mid_v, Vector3(0.08, 0.08, slab.z), pitch)
+	for k in 4:
+		var t := (k + 0.5) / 4.0
+		var lv := lerpf(v0, v1, t)
+		var ly := lerpf(y0, y1, t)
+		_vb(_struct(), rail_u - 0.06, rail_u + 0.06, lv - 0.06, lv + 0.06, ly, ly + 1.1)
+		if ly > 0.6:
+			_vb(_struct(), rail_u - 0.15, rail_u + 0.15, lv - 0.15, lv + 0.15, 0.0, ly - 0.3)
+
+
+## A flat raised walkway at y along v, with its railing.
+func _walkway(u0: float, u1: float, v0: float, v1: float, y: float, rail_u: float) -> void:
+	var axis := 0 if absf((_h["dir"] as Vector2).x) > 0.5 else 1
+	heights.append({"rect": _wr(u0, u1, v0, v1), "y0": y, "y1": y, "axis": axis,
+		"from": _w(0, v0)[axis], "to": _w(0, v1)[axis]})
+	_hb(rail_u - 0.08, rail_u + 0.08, v0, v1, y + 1.4, "rail", y + 0.15, false)
 
 
 func _surface(rect: Rect2, kind: String) -> void:
-	surfaces.append({"rect": rect, "kind": kind})
+	surfaces.append({"rect": rect, "kind": kind, "heat": 1.0 if _h.get("name") == "FOUNDRY" else 0.15})
 
 
-func _author() -> void:
-	# --- shell ---------------------------------------------------------------
-	_wall(-4.5, 4.5, 1, 2)              # behind the start line
-	_wall(-4.5, -3.5, -56, 2)           # intake, left
-	_wall(3.5, 4.5, -48, 2)             # intake, right
-	_wall(-4.5, 30, -56, -55)           # cross corridor, far side
-	_wall(3.5, 38, -48, -47)            # cross corridor, near side
-	_wall(37, 38, -70, -47)             # cross corridor end + link, east
-	_wall(29, 30, -69, -55)             # link, west
-	_wall(24, 30, -70, -69)             # machine floor, front
-	_wall(37, 43, -70, -69)
-	_wall(24, 25, -119, -69)            # machine floor, sides
-	_wall(42, 43, -119, -69)
-	_wall(24, 29, -119, -118)           # machine floor, back
-	_wall(38, 43, -119, -118)
-	_wall(28, 29, -165, -118)           # grate hall
-	_wall(38, 39, -165, -118)
-	_wall(23, 29, -165, -164)           # core room
-	_wall(38, 45, -165, -164)
-	_wall(23, 24, -196, -164)
-	_wall(44, 45, -196, -164)
-	_wall(23, 45, -196, -195)
-
-	# --- 1. INTAKE: a corridor, a tripwire, one sentry ----------------------
-	_surface(_r(-3.5, 3.5, -10, 1), "rubber")
-	_laser(Vector2(-3.5, -14), Vector2(3.5, -14), 0.0, 0.1, 0.28, "ankle")
-	_crate(-1.9, -21.0, 1.5, 1.2)
-	_crate(1.5, -26.0, 1.6, 1.2)
-	_pillar(-2.6, -30.5, 0.9)
-	_crate(2.7, -40.5, 1.2, 1.4)
-	_surface(_r(-3.5, 3.5, -46, -40), "grate")
-	guards.append({"pos": Vector2(1.6, -35.0), "facing": Vector2(0, 1), "kind": "sweep",
-		"sweep": 32.0, "section": 0})
-	# round the blind corner: a pacer walking the cross corridor
-	_pillar(13.0, -49.3, 1.3, "vent")
-	_surface(_r(10.5, 15.5, -55, -48), "water")
-	_crate(18.0, -53.6, 1.4, 1.4)
-	_crate(24.5, -49.6, 1.6, 1.2)
-	guards.append({"pos": Vector2(7.0, -51.2), "kind": "patrol", "section": 0,
-		"route": [Vector2(7.0, -51.2), Vector2(22.0, -52.4)], "wait": 1.4})
-	_door(30, 37, -69.4, -68.6, 0)
-
-	# --- 2. MACHINE FLOOR: the fork ----------------------------------------
-	# The island: machinery down the middle, too tall to see over.
-	_box(31, 36, -112, -76, 5.0, "machine")
-	core_pos = Vector3(34, 0, -181)
-	# left: the catwalk — up a ramp, along a bare grated deck, down again.
-	# No guards, no cover: a waist-high laser at the top of the ramp (creep
-	# under it), then a camera looking down the length of the deck. EMP it and
-	# dash the 2 s it is blind, or ride its sweep down the right-hand rail.
-	heights.append({"rect": _r(25, 31, -84, -76), "y0": 0.0, "y1": 3.0,
-		"from": -76.0, "to": -84.0})
-	heights.append({"rect": _r(25, 31, -104, -84), "y0": 3.0, "y1": 3.0,
-		"from": -84.0, "to": -104.0})
-	heights.append({"rect": _r(25, 31, -112, -104), "y0": 3.0, "y1": 0.0,
-		"from": -104.0, "to": -112.0})
-	_box(25, 31, -104, -84, 3.0, "catwalk")
-	_surface(_r(25, 31, -112, -76), "grate")
-	_laser(Vector2(25, -86.5), Vector2(31, -86.5), 3.0, 1.02, 1.18, "waist")
-	cameras.append({"pos": Vector3(30.55, 6.0, -103.4), "facing": Vector2(0, 1),
-		"sweep": 22.0, "floor": 3.0, "section": 1})
-	# right: the maintenance bay — two guards, crates, gravel and water
-	_crate(37.0, -85.0, 1.2, 1.6)
-	_crate(41.0, -90.6, 1.2, 1.4)
-	_pillar(37.3, -96.0, 1.0)
-	_crate(40.9, -101.0, 1.2, 1.4)
-	_box(36.2, 38.4, -80.4, -79.6, 0.55, "pipe")
-	_surface(_r(36, 42, -92, -88), "gravel")
-	_surface(_r(36, 38.6, -106, -102), "water")
-	guards.append({"pos": Vector2(39.2, -81.0), "kind": "patrol", "section": 1,
-		"route": [Vector2(39.2, -81.0), Vector2(39.2, -99.5)], "wait": 1.8})
-	guards.append({"pos": Vector2(39.6, -108.6), "facing": Vector2(0, 1), "kind": "sweep",
-		"sweep": 36.0, "section": 1})
-	_door(29, 38, -121.0, -120.2, 1)
-
-	# --- 3. GRATE HALL: loud floor, steam vents, a pacer and a camera --------
-	_surface(_r(31, 38, -165, -118), "grate")
-	_surface(_r(29, 31, -165, -118), "rubber")
-	_pillar(33.0, -128.0, 1.4, "vent")
-	_pillar(35.8, -141.0, 1.4, "vent")
-	_pillar(31.8, -152.0, 1.4, "vent")
-	_laser(Vector2(29, -134), Vector2(38, -134), 0.0, 0.1, 0.28, "ankle")
-	_crate(36.6, -156.5, 1.3, 1.3)
-	_crate(30.6, -158.5, 1.3, 1.3)
-	guards.append({"pos": Vector2(30.6, -147.5), "kind": "patrol", "section": 2,
-		"route": [Vector2(30.6, -147.5), Vector2(36.6, -147.5)], "wait": 1.2})
-	cameras.append({"pos": Vector3(37.55, 3.4, -161.5), "facing": Vector2(-0.25, 1).normalized(),
-		"sweep": 26.0, "floor": 0.0, "section": 2})
-	_door(29, 38, -164.6, -163.8, 2)
-
-	# --- 4. FACTORY CORE ------------------------------------------------------
-	_box(30.6, 37.4, -184.4, -177.6, 9.0, "core")
-	_crate(27.6, -175.5, 1.4, 1.4)
-	_crate(40.4, -186.5, 1.4, 1.4)
-	_pillar(25.9, -187.0, 1.0)
-	_pillar(42.1, -174.0, 1.0)
-	_surface(_r(24, 44, -195, -189), "grate")
-	guards.append({"pos": Vector2(27.0, -170.5), "kind": "patrol", "section": 3,
-		"route": [Vector2(27.0, -170.5), Vector2(27.0, -190.5), Vector2(41.0, -190.5),
-			Vector2(41.0, -170.5)], "wait": 0.6, "loop": true})
-	guards.append({"pos": Vector2(34.0, -192.4), "facing": Vector2(0, 1), "kind": "sweep",
-		"sweep": 50.0, "section": 3})
-	goal = _r(31, 37, -195, -193.4)
-
-	# --- flow: the heading the run wants, by where you are --------------------
-	_flow_dir(_r(-3.5, 3.5, -48, 2), Vector2(0, -1))
-	_flow_to(_r(-3.5, 3.5, -55, -48), Vector2(12, -51.5))
-	_flow_dir(_r(3.5, 30, -55, -48), Vector2(1, 0))
-	_flow_to(_r(30, 37, -55, -48), Vector2(33.5, -64))
-	_flow_dir(_r(30, 37, -70, -55), Vector2(0, -1))
-	_flow_fork(_r(25, 42, -76, -70), 33.5, Vector2(28, -84), Vector2(39, -82))
-	_flow_dir(_r(25, 31, -112, -76), Vector2(0, -1))
-	_flow_dir(_r(36, 42, -112, -76), Vector2(0, -1))
-	_flow_to(_r(25, 42, -119, -112), Vector2(33.5, -126))
-	_flow_dir(_r(29, 38, -165, -119), Vector2(0, -1))
-	_flow_fork(_r(24, 44, -177.6, -165), 34.0, Vector2(27.3, -181), Vector2(40.7, -181))
-	_flow_dir(_r(24, 30.6, -184.4, -177.6), Vector2(0, -1))
-	_flow_dir(_r(37.4, 44, -184.4, -177.6), Vector2(0, -1))
-	_flow_to(_r(24, 44, -195, -184.4), Vector2(34, -195))
-
-	# blind corners: creeping up to one swings the camera round it
-	peeks.append({"rect": _r(-3.5, 3.5, -50, -36), "point": Vector2(11, -51.5)})
-	peeks.append({"rect": _r(18, 37, -55, -48), "point": Vector2(33.5, -66)})
-
-	# --- routes, for progress and for the pursuers --------------------------
-	var head := [Vector2(0, 1), Vector2(0, -51.5), Vector2(33.5, -51.5), Vector2(33.5, -73)]
-	var fork_a := [[Vector2(28, -80), Vector2(28, -108)], [Vector2(39, -80), Vector2(39, -108)]]
-	var mid := [Vector2(33.5, -115), Vector2(33.5, -167)]
-	var fork_b := [[Vector2(27.3, -172), Vector2(27.3, -189)],
-		[Vector2(40.7, -172), Vector2(40.7, -189)]]
-	for a in fork_a:
-		for b in fork_b:
-			var line := PackedVector2Array(head + a + mid + b + [Vector2(34, -194.5)])
-			routes.append(line)
-			var cum := PackedFloat32Array([0.0])
-			for i in range(1, line.size()):
-				cum.append(cum[i - 1] + line[i].distance_to(line[i - 1]))
-			route_len.append(cum)
-
-	sections = [
-		{"name": "INTAKE", "spawn": Vector2(0, -2), "heading": Vector2(0, -1), "until_z": -69.0},
-		{"name": "MACHINE FLOOR", "spawn": Vector2(33.5, -72.5), "heading": Vector2(0, -1),
-			"until_z": -120.6},
-		{"name": "GRATE HALL", "spawn": Vector2(33.5, -123.0), "heading": Vector2(0, -1),
-			"until_z": -164.2},
-		{"name": "FACTORY CORE", "spawn": Vector2(34.0, -167.5), "heading": Vector2(0, -1),
-			"until_z": -999.0},
-	]
-
-	# --- lamps -------------------------------------------------------------
-	# On the walls, never over the floor: the camera sits high behind you and
-	# anything hung mid-air comes between it and the deck.
-	var sodium := Color8(255, 196, 130)
-	var cold := Color8(160, 205, 255)
-	var i := 0
-	for z in [-6.0, -18.0, -30.0, -42.0]:
-		_lamp(Vector3(-3.4 if i % 2 == 0 else 3.4, 3.3, z), sodium)
-		i += 1
-	for x in [-1.0, 9.0, 19.0, 29.0]:
-		_lamp(Vector3(x, 3.3, -54.9 if i % 2 == 0 else -48.1), sodium)
-		i += 1
-	_lamp(Vector3(30.1, 3.3, -63), sodium)
-	for z in [-78.0, -92.0, -106.0]:
-		_lamp(Vector3(25.1, 5.8, z), cold, 9.0)
-		_lamp(Vector3(41.9, 3.3, z), sodium)
-	_lamp(Vector3(36.1, 3.3, -85.0), sodium, 8.0)
-	_lamp(Vector3(36.1, 3.3, -100.0), sodium, 8.0)
-	_lamp(Vector3(33.5, 3.3, -117.9), sodium)
-	for z in [-124.0, -136.0, -148.0, -160.0]:
-		_lamp(Vector3(29.1 if i % 2 == 0 else 37.9, 3.3, z), Color8(255, 160, 100))
-		i += 1
-	lights.append({"pos": Vector3(34, 6.0, -181), "color": Color8(120, 255, 200),
-		"range": 16.0, "energy": 3.0, "bare": true})
-	_lamp(Vector3(24.1, 3.3, -172), sodium)
-	_lamp(Vector3(43.9, 3.3, -172), sodium)
-	_lamp(Vector3(24.1, 3.3, -190), sodium)
-	_lamp(Vector3(43.9, 3.3, -190), sodium)
+func _sign(text: String, u: float, y: float, v: float, face: Vector2, color: Color,
+		size: int = 96) -> void:
+	_signs.append({"text": text, "pos": _w3(u, y, v), "face": face, "color": color, "size": size})
 
 
-func _lamp(at: Vector3, color: Color, reach: float = 12.0) -> void:
-	lights.append({"pos": at, "color": color, "range": reach, "energy": 2.2})
+## Wall lamps on the columns, alternating sides, every other bay: the light
+## the props and the bodies are seen by (the shell carries its own).
+func _hall_lamps(color: Color) -> void:
+	var n := int(floor(float(_h["length"]) / HallKit.BAY))
+	for i in range(0, n, 2):
+		var vc := HallKit.BAY * 0.5 + i * HallKit.BAY
+		var s := -1.0 if (i / 2) % 2 == 0 else 1.0
+		var lamp := _w3(s * (HallKit.HW - 1.4), 3.8, vc)
+		lights.append({"pos": lamp, "color": color, "range": 15.0, "energy": 1.7})
+		_vb("glow%d" % int(_h["variant"]), s * (HallKit.HW - 1.28) - 0.12, s * (HallKit.HW - 1.28) + 0.12,
+			vc - 0.3, vc + 0.3, 3.65, 3.95)
 
 
 func _flow_dir(rect: Rect2, dir: Vector2) -> void:
@@ -276,8 +487,14 @@ func _flow_to(rect: Rect2, target: Vector2) -> void:
 	flow.append({"rect": rect, "type": "to", "target": target})
 
 
-func _flow_fork(rect: Rect2, split_x: float, left: Vector2, right: Vector2) -> void:
-	flow.append({"rect": rect, "type": "fork", "split": split_x, "a": left, "b": right})
+## A fork across the hall: left of the centre line makes for `left`, right of
+## it for `right`. Stored as an axis, the line's value on it, and which way
+## along it is "right" — so it works in a hall facing any way.
+func _flow_fork(rect: Rect2, left: Vector2, right: Vector2) -> void:
+	var across := _wd(1, 0)
+	var axis := 0 if absf(across.x) > 0.5 else 1
+	flow.append({"rect": rect, "type": "fork", "axis": axis, "split": _w(0, 0)[axis],
+		"sign": signf(across[axis]), "a": left, "b": right})
 
 
 func _laser(a: Vector2, b: Vector2, floor_y: float, y0: float, y1: float, kind: String) -> void:
@@ -285,19 +502,330 @@ func _laser(a: Vector2, b: Vector2, floor_y: float, y0: float, y1: float, kind: 
 		"kind": kind, "node": null, "cooldown": 0.0})
 
 
-func _door(x0: float, x1: float, z0: float, z1: float, section: int) -> void:
-	var b := _box(x0, x1, z0, z1, WALL_H, "door")
+## A blast door in a doorway, `r` its world footprint (the wall's thickness by
+## the opening's width).
+func _door(r: Rect2, section: int) -> void:
+	var b := _box_r(r, 0.0, DOOR_H, "door")
 	b["open"] = true
-	doors.append({"box": b, "node": null, "section": section, "closed": false, "t": 0.0})
+	doors.append({"box": b, "node": null, "section": section, "closed": false, "t": 0.0,
+		"h": DOOR_H})
+	# hazard jambs and a lintel either side, the deck through the wall, and
+	# the red lamp over the top
+	var along := 0 if r.size.x > r.size.y else 1
+	var lo := r.position[along]
+	var hi := r.end[along]
+	var t0 := r.position[1 - along] - 0.3
+	var t1 := r.end[1 - along] + 0.3
+	for at in [[lo - 0.6, lo], [hi, hi + 0.6]]:
+		_cube("hazard", _rect_on(along, at[0], at[1], t0, t1), 0.0, DOOR_H + 0.6)
+	for face in [[t0, r.position[1 - along]], [r.end[1 - along], t1]]:
+		_cube("hazard", _rect_on(along, lo - 0.6, hi + 0.6, face[0], face[1]), DOOR_H, DOOR_H + 0.6)
+		var mid := (lo + hi) * 0.5
+		_cube("signal", _rect_on(along, mid - 0.5, mid + 0.5, face[0] - 0.05, face[1] + 0.05),
+			DOOR_H + 0.7, DOOR_H + 1.0)
+	_cube("dark", r, -0.2, 0.004)
+
+
+static func _rect_on(along: int, a0: float, a1: float, t0: float, t1: float) -> Rect2:
+	if along == 0:
+		return _r(a0, a1, t0, t1)
+	return _r(t0, t1, a0, a1)
+
+
+# ---- the facility --------------------------------------------------------------
+func _author() -> void:
+	_hall_intake()
+	_hall_machine_floor()
+	_hall_foundry()
+	_hall_core()
+	_wire()
+
+
+## 1. INTAKE — the loading end. Learn the hop on the tripwire, then cross a
+## floor with a sweeper and a pacer on it: wide open, but for the wagons on the
+## rails and the crates in the aisle.
+func _hall_intake() -> void:
+	_begin_hall("INTAKE", 0, Vector2(0, 0), Vector2(0, -1), 135.0,
+		[{"side": "right", "a": 116.0, "b": 126.0, "h": DOOR_H}])
+	_hall_lamps(Color8(255, 200, 140))
+	# the dock: rubber matting, freight waiting at the back wall
+	_surface(_wr(-6, 6, 0, 12), "rubber")
+	_container(7.4, 13.4, 0.4, 2.9)
+	_container(-13.4, -7.4, 0.4, 2.9, 2)
+	_crate(-10.4, 8.4)
+	_crate(-8.8, 9.6, 1.2, 1.2)
+	_stack(10.8, 7.6)
+	# a tripwire wall to wall: release to hop it
+	_laser(_w(-13.9, 15), _w(13.9, 15), 0.0, 0.1, 0.28, "ankle")
+	# wagons on the rails, under the left gallery: the lane behind them is
+	# narrow, dark, and out of everyone's sight
+	_wagon(-11.6, -8.7, 20.0, 33.4)
+	_wagon(-11.6, -8.7, 35.4, 48.8)
+	# crates in the aisle, and the first sentry, looking back down the hall
+	_crate(2.0, 25.5, 1.6, 1.2)
+	_crate(5.6, 28.6, 1.4, 1.4)
+	_crate(-2.0, 32.5, 1.5, 1.2)
+	_stack(9.0, 23.0)
+	_crate(-5.5, 39.0)
+	_drum(11.8, 33.0)
+	_drum(12.4, 34.0)
+	_drum(11.5, 34.9)
+	guards.append({"pos": _w(4.0, 45.0), "facing": _wd(0, -1), "kind": "sweep",
+		"sweep": 40.0, "section": 0})
+	_container(9.6, 12.4, 50.0, 56.1)
+	_drum(8.6, 52.0)
+	# under the crane, a pacer walking the width of the hall
+	_crane(57.0, -3.0, "container")
+	_crate(-2.0, 58.5)
+	_crate(10.6, 66.6, 1.2, 1.2)
+	_stack(-8.6, 66.5)
+	guards.append({"pos": _w(-7.0, 62.5), "kind": "patrol", "section": 0,
+		"route": [_w(-7.0, 62.5), _w(10.0, 62.5)], "wait": 1.6})
+	# a pipe bundle to hop, then the grated trench: loud, unless you take the
+	# rubber plank, or the lane under the gallery the camera is watching
+	_pipe(-9.8, 5.0, 70.0, 71.0, 0.6)
+	_surface(_wr(-9.8, 13.4, 73, 81), "grate")
+	_surface(_wr(1.0, 3.0, 73, 81), "rubber")
+	cameras.append({"pos": _w3(-12.65, 4.2, 85.5), "facing": _wd(0.35, -1), "sweep": 22.0,
+		"floor": 0.0, "section": 0})
+	# the container yard, a leak, the last wagon, the door
+	_container(6.6, 9.1, 86.5, 92.6)
+	_container(9.6, 12.1, 87.5, 93.6, 2)
+	_drum(3.6, 90.5)
+	_drum(4.4, 91.6)
+	_drum(3.3, 92.5)
+	_surface(_wr(1.5, 12.5, 97, 105), "water")
+	_vb("pipe", 13.2, 13.7, 100.5, 101.1, 0.0, 6.0)
+	_wagon(-11.6, -8.7, 94.0, 107.4)
+	_crate(7.0, 110.0)
+	_stack(10.5, 130.0)
+	_crate(-4.0, 126.0)
+	_crate(-6.0, 127.4, 1.2, 1.2)
+	_door(_wr(14.0, 15.0, 116.0, 126.0), 0)
+	_sign("INTAKE  A", 0.0, 9.0, 0.06, _wd(0, 1), Color8(255, 214, 120), 128)
+	_sign("MACHINE FLOOR >>", 13.94, 8.4, 121.0, _wd(-1, 0), Color8(150, 225, 255))
+	_flow_dir(_wr(-14, 14, 0, 102), _wd(0, 1))
+	_flow_to(_wr(-14, 14, 102, 135), _w(14.6, 121))
+	peeks.append({"rect": _wr(4, 14, 106, 132), "point": _w(30, 121)})
+
+
+## 2. MACHINE FLOOR — a sentry just inside with his back to you, then the
+## machine down the middle splits the hall. LEFT goes up onto the gallery: no
+## guards, a waist-high laser to creep under and a camera looking back down
+## the walkway — EMP it and run the two seconds it is blind. RIGHT stays on
+## the floor: a pacer up the conveyor bay, a press to duck behind, gravel and a
+## leak to keep off, a pipe to hop. One more sentry watches where they meet.
+func _hall_machine_floor() -> void:
+	_begin_hall("MACHINE FLOOR", 2, Vector2(15, -121), Vector2(1, 0), 126.0,
+		[{"side": "start", "a": -5.0, "b": 5.0, "h": DOOR_H},
+		{"side": "left", "a": 107.0, "b": 117.0, "h": DOOR_H}],
+		[{"side": -1.0, "level": 0, "v0": 18.0, "v1": 36.0},
+		{"side": -1.0, "level": 0, "v0": 72.0, "v1": 90.0}])
+	_hall_lamps(Color8(170, 215, 255))
+	_crate(-4.5, 6.0)
+	_crate(5.5, 8.0, 1.2, 1.4)
+	guards.append({"pos": _w(0.0, 13.0), "facing": _wd(0, 1), "kind": "sweep",
+		"sweep": 22.0, "section": 1})
+
+	# the high path
+	_ramp(-14.0, -9.8, 18.0, 36.0, 0.0, GAL_Y, -9.8)
+	_walkway(-14.0, -9.8, 36.0, 72.0, GAL_Y, -9.8)
+	_ramp(-14.0, -9.8, 72.0, 90.0, GAL_Y, 0.0, -9.8)
+	_surface(_wr(-14.0, -9.8, 18.0, 90.0), "grate")
+	_laser(_w(-12.8, 40.0), _w(-9.8, 40.0), GAL_Y, 1.02, 1.18, "waist")
+	cameras.append({"pos": _w3(-12.62, GAL_Y + 2.9, 67.5), "facing": _wd(0, -1), "sweep": 10.0,
+		"floor": GAL_Y, "section": 1, "range": 10.0, "near": 2.4,
+		"clip": _wr(-14.0, -9.8, 18.0, 90.0)})
+	# under and beside it, the floor is full: containers stacked to the
+	# gallery's edge, so the high path is a choice and not a shortcut
+	for k in 6:
+		var v0 := 36.0 + k * 6.0
+		_container(-12.7, -9.9, v0 + 0.05, v0 + 5.95)
+	for k in 9:
+		var v0 := 30.0 + k * 6.0
+		_container(-9.7, -7.2, v0 + 0.05, v0 + 5.95, 2)
+		_container(-7.1, -4.6, v0 + 0.05, v0 + 5.95, 1 + int(_hash(v0, 3.0) < 0.5))
+
+	_machine_island(-4.5, 4.5, 30.0, 84.0)
+
+	# the low path: the conveyor bay
+	_conveyor(6.0, 7.4, 32.0, 66.0)
+	guards.append({"pos": _w(10.2, 30.0), "kind": "patrol", "section": 1,
+		"route": [_w(10.2, 30.0), _w(10.2, 72.0)], "wait": 1.8})
+	_press(11.4, 13.4, 35.6, 38.4)
+	_press(11.4, 13.4, 53.6, 56.4)
+	_surface(_wr(7.4, 12.8, 43.0, 49.0), "gravel")
+	_drum(12.3, 45.5)
+	_drum(12.6, 46.6)
+	_pipe(7.4, 12.8, 61.5, 62.5, 0.55)
+	_surface(_wr(8.0, 12.8, 66.0, 72.0), "water")
+	_drum(8.2, 76.5)
+	_crate(10.0, 78.0)
+
+	# where they meet: a sentry looking back at both exits
+	guards.append({"pos": _w(2.0, 96.0), "facing": _wd(0, -1), "kind": "sweep",
+		"sweep": 50.0, "section": 1})
+	_crate(-3.0, 90.5)
+	_crate(7.5, 91.0)
+	_stack(11.0, 99.5)
+	_crate(-8.5, 104.0)
+	_crate(10.0, 112.0)
+	_container(2.0, 8.1, 122.8, 125.3, 2)
+	_drum(9.4, 123.6)
+	_door(_wr(-15.0, -14.0, 107.0, 117.0), 1)
+	_sign("MACHINE FLOOR  B", 0.0, 9.0, 0.06, _wd(0, 1), Color8(150, 225, 255), 128)
+	_sign("FOUNDRY >>", -13.94, 8.4, 112.0, _wd(1, 0), Color8(255, 160, 90))
+
+	_flow_dir(_wr(-14, 14, -1.2, 4), _wd(0, 1))
+	_flow_fork(_wr(-14, 14, 4, 18), _w(-11.4, 21.0), _w(9.5, 30.0))
+	_flow_dir(_wr(-14, 14, 18, 97), _wd(0, 1))
+	_flow_to(_wr(-14, 14, 97, 126), _w(-15.5, 112.0))
+	peeks.append({"rect": _wr(-14, -2, 100, 124), "point": _w(-30, 112)})
+
+
+## The machine: one solid block to the eye and the cone, dressed with panels,
+## tanks and the pipework up to the roof.
+func _machine_island(u0: float, u1: float, v0: float, v1: float) -> void:
+	_hb(u0, u1, v0, v1, 6.0, "machine")
+	_vb("machine", u0, u1, v0, v1, 0.0, 5.0)
+	_vb("dark", u0 - 0.1, u1 + 0.1, v0 - 0.1, v1 + 0.1, 0.0, 0.5)
+	_vb("machine", u0 + 0.6, u1 - 0.6, v0 + 0.6, v1 - 0.6, 5.0, 6.0)
+	var k := 0
+	var v := v0 + 3.0
+	while v < v1 - 3.0:
+		for side in [u0, u1]:
+			var out := -0.05 if side == u0 else 0.05
+			_vb("glow_g", side + out - 0.03, side + out + 0.03, v - 0.9, v + 0.9, 1.5, 2.3)
+			_vb("dark", side + out * 2.0 - 0.05, side + out * 2.0 + 0.05, v - 1.4, v + 1.4, 2.6, 4.4)
+		if k % 2 == 0:
+			_cyl("tank", 0.0, v + 3.0, 1.6, 6.0, 9.0, 12)
+			_cyl("dark", 0.0, v + 3.0, 1.7, 8.7, 9.1, 12)
+			_vb(_struct(), -0.3, 0.3, v + 2.7, v + 3.3, 9.0, HallKit.CEIL)
+		k += 1
+		v += 6.0
+	lights.append({"pos": _w3(u1 + 1.2, 2.0, (v0 + v1) * 0.5), "color": Color8(90, 255, 170),
+		"range": 9.0, "energy": 1.0})
+
+
+## 3. FOUNDRY — the deck is grating over the pits, glowing and loud. Steam
+## risers stand in it like pillars. A tripwire across the middle, a pacer
+## walking the width, a camera on the quiet rubber lane, a quench tank on the
+## other side that is anything but quiet.
+func _hall_foundry() -> void:
+	_begin_hall("FOUNDRY", 1, Vector2(127, -136), Vector2(0, -1), 81.0,
+		[{"side": "start", "a": -5.0, "b": 5.0, "h": DOOR_H},
+		{"side": "end", "a": -5.0, "b": 5.0, "h": DOOR_H}])
+	_hall_lamps(Color8(255, 160, 100))
+	_surface(_wr(-9.8, 9.8, 6, 74), "grate")
+	_surface(_wr(-14.0, -9.8, 4, 76), "rubber")
+	_surface(_wr(9.8, 13.4, 20, 30), "water")
+	_vb("glow1", 9.9, 13.3, 20.1, 29.9, -0.3, -0.25)
+	for at in [Vector2(-3.0, 13.0), Vector2(4.5, 27.0), Vector2(-5.0, 44.0), Vector2(2.5, 58.0),
+			Vector2(-1.5, 69.0)]:
+		_vent(at.x, at.y, true)
+	_laser(_w(-9.8, 20.0), _w(9.8, 20.0), 0.0, 0.1, 0.28, "ankle")
+	_crane(33.0, 3.0, "crucible")
+	guards.append({"pos": _w(-8.5, 37.0), "kind": "patrol", "section": 2,
+		"route": [_w(-8.5, 37.0), _w(8.5, 37.0)], "wait": 1.4})
+	_furnace(8.6, 13.4, 46.0, 55.0)
+	_wagon(-11.6, -8.7, 56.0, 66.0, true)
+	cameras.append({"pos": _w3(12.62, 4.2, 67.5), "facing": _wd(-0.55, -1), "sweep": 22.0,
+		"floor": 0.0, "section": 2})
+	_crate(-7.0, 74.5)
+	_crate(6.5, 76.0)
+	_stack(10.5, 72.0)
+	_door(_wr(-5.0, 5.0, 81.0, 82.0), 2)
+	_sign("FOUNDRY  C", 0.0, 9.0, 0.06, _wd(0, 1), Color8(255, 160, 90), 128)
+	_sign("CORE >>", 0.0, 8.4, 80.94, _wd(0, -1), Color8(120, 255, 190))
+	_flow_dir(_wr(-14, 14, -1.2, 81), _wd(0, 1))
+	peeks.append({"rect": _wr(-9, 9, 70, 81), "point": _w(0, 96)})
+
+
+## 4. FACTORY CORE — the plant has grown back over it. Planters and trees for
+## cover, one guard walking a loop round the core and one on the door.
+func _hall_core() -> void:
+	# the two trees have grown up through the low gallery, which is gone there
+	_begin_hall("FACTORY CORE", 3, Vector2(127, -218), Vector2(0, -1), 36.0,
+		[{"side": "start", "a": -5.0, "b": 5.0, "h": DOOR_H}],
+		[{"side": -1.0, "level": 0, "v0": 9.0, "v1": 18.0},
+		{"side": 1.0, "level": 0, "v0": 18.0, "v1": 27.0}])
+	_hall_lamps(Color8(200, 255, 170))
+	core_pos = _w3(0.0, 0.0, 19.0)
+	_hb(-3.4, 3.4, 15.6, 22.4, 12.0, "core")
+	_planter(-8.5, 7.5, 2.6, 1.6)
+	_planter(8.5, 9.0, 2.0, 2.0)
+	_planter(-9.5, 27.0, 2.0, 2.6)
+	_planter(9.0, 28.5, 2.4, 1.6)
+	_planter(-3.5, 31.0, 1.8, 1.4)
+	_planter(4.0, 5.0, 1.6, 1.6)
+	_tree(-11.2, 13.5)
+	_tree(11.2, 22.5)
+	for i in 4:
+		var vc := HallKit.BAY * 0.5 + i * HallKit.BAY
+		_vines(-13.4, vc)
+		_vines(13.4, vc)
+	guards.append({"pos": _w(-7.5, 11.5), "kind": "patrol", "section": 3,
+		"route": [_w(-7.5, 11.5), _w(-7.5, 27.0), _w(7.5, 27.0), _w(7.5, 11.5)], "wait": 0.6,
+		"loop": true})
+	guards.append({"pos": _w(0.0, 33.2), "facing": _wd(0, -1), "kind": "sweep",
+		"sweep": 50.0, "section": 3})
+	goal = _wr(-3.0, 3.0, 34.2, 36.0)
+	_sign("FACTORY CORE", 0.0, 7.6, 35.94, _wd(0, -1), Color8(120, 255, 190), 128)
+	_flow_dir(_wr(-14, 14, -1.2, 9), _wd(0, 1))
+	_flow_fork(_wr(-14, 14, 9, 16), _w(-8.0, 19.0), _w(8.0, 19.0))
+	_flow_dir(_wr(-14, 14, 16, 24), _wd(0, 1))
+	_flow_to(_wr(-14, 14, 24, 36), _w(0.0, 36.0))
+
+
+## Routes for progress and for the pursuers, and the checkpoints.
+func _wire() -> void:
+	_h = halls[0]
+	var head := [_w(0, 1), _w(0, 102), _w(14.5, 121)]
+	_h = halls[1]
+	head.append(_w(0, 6))
+	var fork_a := [[_w(-11.4, 20), _w(-11.4, 92)], [_w(9.5, 28), _w(9.5, 86)]]
+	var mid := [_w(-6, 104), _w(-14.5, 112)]
+	_h = halls[2]
+	mid += [_w(0, 2), _w(0, 80)]
+	_h = halls[3]
+	mid.append(_w(0, 7))
+	var fork_b := [[_w(-8, 13), _w(-8, 25)], [_w(8, 13), _w(8, 25)]]
+	var tail := [_w(0, 35.5)]
+	for a in fork_a:
+		for b in fork_b:
+			var line := PackedVector2Array(head + a + mid + b + tail)
+			routes.append(line)
+			var cum := PackedFloat32Array([0.0])
+			for i in range(1, line.size()):
+				cum.append(cum[i - 1] + line[i].distance_to(line[i - 1]))
+			route_len.append(cum)
+
+	for i in halls.size():
+		_h = halls[i]
+		sections.append({"name": _h["name"], "spawn": _w(0, 6.0 if i == 0 else 3.0),
+			"heading": _wd(0, 1), "rect": _h["rect"]})
 
 
 # ---- queries ----------------------------------------------------------------
-func floor_y(p: Vector2) -> float:
+## The floor under `p` for something whose feet are at `from_y`: the highest
+## surface within a step of it (deck or walkway), else the highest one below
+## — walking off an edge drops you, walking under a gallery does not lift you.
+func floor_y(p: Vector2, from_y: float = 0.0) -> float:
+	var best := -INF
+	var below := -INF
+	var found := [0.0]
 	for h in heights:
 		if (h["rect"] as Rect2).has_point(p):
-			var k := inverse_lerp(float(h["from"]), float(h["to"]), p.y)
-			return lerpf(h["y0"], h["y1"], clampf(k, 0.0, 1.0))
-	return 0.0
+			var k := inverse_lerp(float(h["from"]), float(h["to"]), p[int(h["axis"])])
+			found.append(lerpf(h["y0"], h["y1"], clampf(k, 0.0, 1.0)))
+	for y in found:
+		if absf(y - from_y) <= StealthTuning.STEP_UP:
+			best = maxf(best, y)
+		elif y < from_y:
+			below = maxf(below, y)
+	if best > -INF:
+		return best
+	return below if below > -INF else 0.0
 
 
 func surface_at(p: Vector2) -> String:
@@ -306,6 +834,41 @@ func surface_at(p: Vector2) -> String:
 		if (s["rect"] as Rect2).has_point(p):
 			kind = s["kind"]
 	return kind
+
+
+func hall_at(p: Vector2) -> int:
+	for i in halls.size():
+		if (halls[i]["rect"] as Rect2).has_point(p):
+			return i
+	return -1
+
+
+func section_at(p: Vector2) -> int:
+	for i in sections.size():
+		if (sections[i]["rect"] as Rect2).has_point(p):
+			return i
+	return -1
+
+
+## Keep the chase camera inside the halls and out from under the galleries:
+## it hangs at about the height of the first one, and a slab across the lens
+## is the one thing that must never happen. `around` is the player, whose
+## hall it falls back to when it has been carried through a wall.
+func cam_clamp(at: Vector3, around: Vector2) -> Vector3:
+	var p := Vector2(at.x, at.z)
+	var i := hall_at(p)
+	if i < 0:
+		i = hall_at(around)
+	if i < 0:
+		return at
+	var h: Dictionary = halls[i]
+	var d: Vector2 = h["dir"]
+	var right := Vector2(-d.y, d.x)
+	var rel := p - (h["origin"] as Vector2)
+	var u := clampf(rel.dot(right), -9.3, 9.3)
+	var v := clampf(rel.dot(d), 0.6, float(h["length"]) - 0.6)
+	var q := (h["origin"] as Vector2) + d * v + right * u
+	return Vector3(q.x, at.y, q.y)
 
 
 ## Does this box stand in the way of something whose feet are at `feet_y` and
@@ -392,12 +955,49 @@ static func segment_blocked(a: Vector3, b: Vector3, list: Array) -> bool:
 	return false
 
 
+## How far along a -> b (0..1) the segment first enters something big — a
+## container, the machine, the core. The chase camera is pulled in to there.
+## Columns and railings are left out: the camera swinging past a column is a
+## flicker, being shoved in front of every one of them would be a stutter.
+func camera_block(a: Vector3, b: Vector3) -> float:
+	var best := 1.0
+	var d := b - a
+	for bx in boxes:
+		if bx["open"] or not bx["see"] or bx["kind"] == "wall":
+			continue
+		var mn: Vector2 = bx["min"]
+		var mx: Vector2 = bx["max"]
+		if minf(mx.x - mn.x, mx.y - mn.y) < 1.6:
+			continue
+		var t0 := 0.0
+		var t1 := best
+		var lo := [mn.x - 0.25, float(bx["y0"]) - 0.25, mn.y - 0.25]
+		var hi := [mx.x + 0.25, float(bx["y1"]) + 0.25, mx.y + 0.25]
+		var o := [a.x, a.y, a.z]
+		var dd := [d.x, d.y, d.z]
+		var miss := false
+		for k in 3:
+			if absf(dd[k]) < 0.000001:
+				if o[k] < lo[k] or o[k] > hi[k]:
+					miss = true
+					break
+			else:
+				var ta: float = (lo[k] - o[k]) / dd[k]
+				var tb: float = (hi[k] - o[k]) / dd[k]
+				t0 = maxf(t0, minf(ta, tb))
+				t1 = minf(t1, maxf(ta, tb))
+		if miss or t0 >= t1 or t0 <= 0.0001:
+			continue
+		best = t0
+	return best
+
+
 ## The boxes that could cut a cone with its eye at `p`, nearest first, capped
 ## at what the shader can take.
 func occluders_near(p: Vector2, reach: float) -> Array:
 	var found: Array = []
 	for b in boxes:
-		if b["open"]:
+		if b["open"] or not b["see"]:
 			continue
 		var mn: Vector2 = b["min"]
 		var mx: Vector2 = b["max"]
@@ -423,7 +1023,8 @@ func heading_at(p: Vector2) -> Vector2:
 			"to":
 				return ((z["target"] as Vector2) - p).normalized()
 			_:
-				var t: Vector2 = z["a"] if p.x < float(z["split"]) else z["b"]
+				var across := (p[int(z["axis"])] - float(z["split"])) * float(z["sign"])
+				var t: Vector2 = z["a"] if across < 0.0 else z["b"]
 				return (t - p).normalized()
 	return Vector2.ZERO
 
@@ -470,13 +1071,6 @@ func route_point(route: int, s: float) -> Vector2:
 func total_length() -> float:
 	var cum: PackedFloat32Array = route_len[0]
 	return cum[cum.size() - 1]
-
-
-func section_at(p: Vector2) -> int:
-	for i in sections.size():
-		if p.y > float(sections[i]["until_z"]):
-			return i
-	return sections.size() - 1
 
 
 ## Something a release can clear: a low box or an ankle wire, straight ahead
@@ -547,89 +1141,128 @@ func laser_hit(p: Vector2, feet_y: float, top: float) -> Variant:
 
 # ---- geometry ---------------------------------------------------------------
 func _build() -> void:
-	_mats["wall"] = _textured("corrugated_iron_02", 0.3, Color8(235, 235, 240), false)
-	_mats["crate"] = _textured("rusty_metal", 0.8, Color8(255, 225, 175))
-	_mats["pillar"] = _textured("rusty_metal", 0.5, Color8(170, 160, 150))
-	_mats["machine"] = _textured("container_side", 0.35, Color8(205, 220, 210))
-	_mats["vent"] = _textured("corrugated_iron_02", 0.5, Color8(165, 165, 170), false)
-	_mats["catwalk"] = _textured("rusty_metal", 0.4, Color8(130, 120, 115))
-	_mats["pipe"] = _textured("rusty_metal", 1.0, Color8(200, 150, 90))
-	_mats["core"] = _textured("metal_plate", 0.3, Color8(120, 140, 135))
-	var deck := ShaderMaterial.new()
-	deck.shader = load("res://shaders/floor_patch.gdshader")
-	deck.set_shader_parameter("kind", 0)
-	deck.set_shader_parameter("deck_tex", load("res://assets/textures/concrete_floor_painted_diff.png"))
-	_mats["floor"] = deck
-
-	var parts := {}
-	for b in boxes:
-		var kind: String = b["kind"]
-		if kind in ["door", "core"]:
-			continue
-		if not parts.has(kind):
-			parts[kind] = SurfaceTool.new()
-			parts[kind].begin(Mesh.PRIMITIVE_TRIANGLES)
-		var mn: Vector2 = b["min"]
-		var mx: Vector2 = b["max"]
-		_cube(parts[kind], Vector3(mn.x, b["y0"], mn.y), Vector3(mx.x, b["y1"], mx.y))
-	for kind in parts:
-		_commit(parts[kind], _mats[kind])
-
+	_build_mats()
+	for h in halls:
+		var root := Node3D.new()
+		root.transform = HallKit.frame(h)
+		add_child(root)
+		_kit.build_shell(root, h)
+		_kit.build_bays(root, h)
+	for id in _parts:
+		var entry: Array = _parts[id]
+		HallKit.commit(self, entry[0], _mat(entry[1]))
 	_build_floors()
-	_build_details()
 	_build_core()
 	for d in doors:
 		_build_door(d)
 	for l in lasers:
 		_build_laser(l)
+	for s in _signs:
+		_build_sign(s)
 	for spec in lights:
 		var omni := OmniLight3D.new()
 		omni.position = spec["pos"]
 		omni.light_color = spec["color"]
 		omni.omni_range = spec["range"]
 		omni.light_energy = spec["energy"]
-		omni.omni_attenuation = 0.9
+		omni.omni_attenuation = 1.1
+		omni.shadow_enabled = false
 		add_child(omni)
 
 
-func _textured(asset: String, scale: float, tint: Color, with_normal: bool = true) -> StandardMaterial3D:
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = tint
-	mat.albedo_texture = load("res://assets/textures/%s_diff.png" % asset)
-	if with_normal:
-		mat.normal_enabled = true
-		mat.normal_texture = load("res://assets/textures/%s_nor.png" % asset)
-	mat.roughness = 0.85
-	mat.metallic = 0.1
-	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
-	mat.uv1_triplanar = true
-	mat.uv1_world_triplanar = true
-	mat.uv1_scale = Vector3(scale, scale, scale)
-	return mat
+func _build_mats() -> void:
+	var t := func(asset: String, scale: float, tint: Color, normal: bool = true) -> StandardMaterial3D:
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = tint
+		mat.albedo_texture = load("res://assets/textures/%s_diff.png" % asset)
+		if normal and ResourceLoader.exists("res://assets/textures/%s_nor.png" % asset):
+			mat.normal_enabled = true
+			mat.normal_texture = load("res://assets/textures/%s_nor.png" % asset)
+		mat.roughness = 0.85
+		mat.metallic = 0.1
+		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+		mat.uv1_triplanar = true
+		mat.uv1_world_triplanar = true
+		mat.uv1_scale = Vector3(scale, scale, scale)
+		return mat
+	var flat := func(col: Color, unshaded: bool = false) -> StandardMaterial3D:
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = col
+		mat.roughness = 1.0
+		if unshaded:
+			mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		return mat
+	_mats["crate"] = t.call("rusty_metal", 0.8, Color8(255, 225, 175))
+	_mats["crate_b"] = t.call("blue_metal_plate", 0.9, Color8(175, 195, 220))
+	_mats["cont_r"] = t.call("container_side", 0.35, Color8(225, 120, 95))
+	_mats["cont_b"] = t.call("container_side", 0.35, Color8(110, 160, 215))
+	_mats["cont_g"] = t.call("container_side", 0.35, Color8(130, 185, 125))
+	_mats["cont_y"] = t.call("container_side", 0.35, Color8(235, 195, 100))
+	_mats["wagon"] = t.call("rusty_metal", 0.5, Color8(170, 130, 105))
+	_mats["dark"] = t.call("metal_plate", 0.6, Color8(80, 82, 90))
+	_mats["machine"] = t.call("metal_plate", 0.4, Color8(215, 235, 245))
+	_mats["tank"] = t.call("blue_metal_plate", 0.5, Color8(190, 215, 235))
+	_mats["pipe"] = t.call("rusty_metal", 1.0, Color8(210, 160, 100))
+	_mats["drum"] = t.call("blue_metal_plate", 0.9, Color8(150, 185, 235))
+	_mats["drum_r"] = t.call("blue_metal_plate", 0.9, Color8(235, 110, 80))
+	_mats["vent"] = t.call("corrugated_iron_02", 0.5, Color8(175, 175, 180), false)
+	_mats["furnace"] = t.call("rusty_metal", 0.45, Color8(130, 105, 92))
+	_mats["planter"] = t.call("corrugated_iron_02", 0.6, Color8(150, 175, 130), false)
+	_mats["belt"] = flat.call(Color8(34, 34, 38))
+	_mats["soil"] = flat.call(Color8(62, 46, 34))
+	_mats["leaf"] = flat.call(Color8(62, 140, 64))
+	_mats["leaf2"] = flat.call(Color8(98, 168, 78))
+	_mats["trunk"] = flat.call(Color8(92, 72, 56))
+	_mats["glow_g"] = flat.call(Color8(90, 255, 170), true)
+	_mats["glow_c"] = flat.call(Color8(160, 220, 255), true)
+	_mats["hot"] = flat.call(Color8(255, 140, 60), true)
+	_mats["signal"] = flat.call(Color8(255, 60, 40), true)
+	var hazard := ShaderMaterial.new()
+	hazard.shader = load("res://shaders/blast_door.gdshader")
+	_mats["hazard"] = hazard
+	var steam := ShaderMaterial.new()
+	steam.shader = load("res://shaders/light_shaft.gdshader")
+	steam.set_shader_parameter("tint", Color8(230, 225, 220))
+	steam.set_shader_parameter("strength", 0.22)
+	_mats["steam"] = steam
 
 
-func _commit(st: SurfaceTool, mat: Material, parent: Node = self) -> MeshInstance3D:
-	st.generate_normals()
-	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
-	mi.material_override = mat
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent.add_child(mi)
-	return mi
+func _mat(key: String) -> Material:
+	if _mats.has(key):
+		return _mats[key]
+	for prefix in ["struct", "walk", "glow"]:
+		if key.begins_with(prefix):
+			return _kit.mats(int(key.substr(prefix.length())))[prefix]
+	push_warning("level: no material " + key)
+	return _mats["dark"]
 
 
-static func _cube(st: SurfaceTool, lo: Vector3, hi: Vector3) -> void:
-	var c := [
-		Vector3(lo.x, lo.y, lo.z), Vector3(hi.x, lo.y, lo.z),
-		Vector3(hi.x, hi.y, lo.z), Vector3(lo.x, hi.y, lo.z),
-		Vector3(lo.x, lo.y, hi.z), Vector3(hi.x, lo.y, hi.z),
-		Vector3(hi.x, hi.y, hi.z), Vector3(lo.x, hi.y, hi.z),
-	]
-	# no bottom face: nothing is ever seen from below
-	for f in [[1, 0, 3, 2], [4, 5, 6, 7], [0, 4, 7, 3], [5, 1, 2, 6], [3, 7, 6, 2]]:
-		for i in [0, 1, 2, 0, 2, 3]:
-			st.set_uv(Vector2.ZERO)
-			st.add_vertex(c[f[i]])
+## Each surface patch laid over the deck in its own material, so the floor
+## itself tells you how loud it is — on the walkways too, at their height.
+func _build_floors() -> void:
+	var shader: Shader = load("res://shaders/floor_patch.gdshader")
+	var kinds := {"rubber": 1, "grate": 2, "gravel": 3, "water": 4}
+	for s in surfaces:
+		var kind: String = s["kind"]
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var rect: Rect2 = s["rect"]
+		var raised := false
+		for h in heights:
+			if (h["rect"] as Rect2).intersects(rect):
+				raised = true
+				var hh: Dictionary = h.duplicate()
+				hh["rect"] = (h["rect"] as Rect2).intersection(rect)
+				_sloped(st, hh, 0.012)
+		if not raised:
+			_flat(st, rect, 0.012)
+		var mat := ShaderMaterial.new()
+		mat.shader = shader
+		mat.set_shader_parameter("kind", kinds[kind])
+		mat.set_shader_parameter("heat", s.get("heat", 0.15))
+		mat.set_shader_parameter("grate_tex", load("res://assets/textures/metal_grate_rusty_diff.png"))
+		mat.set_shader_parameter("plate_tex", load("res://assets/textures/metal_plate_diff.png"))
+		HallKit.commit(self, st, mat)
 
 
 static func _quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
@@ -638,150 +1271,89 @@ static func _quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector
 		st.add_vertex(v)
 
 
-## The deck: concrete everywhere at height 0, ramps and the catwalk where the
-## height zones say, then each surface patch laid over it in its own material
-## so the floor itself tells you how loud it is.
-func _build_floors() -> void:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for r in [_r(-3.5, 3.5, -55, 1), _r(3.5, 37, -55, -48), _r(30, 37, -70, -55),
-			_r(31, 42, -118, -70), _r(25, 31, -76, -70), _r(25, 31, -118, -112),
-			_r(29, 38, -165, -118), _r(24, 44, -195, -165)]:
-		_flat(st, r, 0.0)
-	for h in heights:
-		_sloped(st, h, 0.0)
-	_commit(st, _mats["floor"])
-
-	var shader: Shader = load("res://shaders/floor_patch.gdshader")
-	var kinds := {"rubber": 1, "grate": 2, "gravel": 3, "water": 4}
-	for s in surfaces:
-		var kind: String = s["kind"]
-		var pst := SurfaceTool.new()
-		pst.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var rect: Rect2 = s["rect"]
-		var sloped := false
-		for h in heights:
-			if (h["rect"] as Rect2).intersects(rect):
-				sloped = true
-				var clip := (h["rect"] as Rect2).intersection(rect)
-				var hh: Dictionary = h.duplicate()
-				hh["rect"] = clip
-				_sloped(pst, hh, 0.012)
-		if not sloped:
-			_flat(pst, rect, 0.012)
-		var mat := ShaderMaterial.new()
-		mat.shader = shader
-		mat.set_shader_parameter("kind", kinds[kind])
-		mat.set_shader_parameter("grate_tex", load("res://assets/textures/metal_grate_rusty_diff.png"))
-		mat.set_shader_parameter("plate_tex", load("res://assets/textures/metal_plate_diff.png"))
-		_commit(pst, mat)
-
-
 func _flat(st: SurfaceTool, r: Rect2, y: float) -> void:
-	var a := Vector3(r.position.x, y, r.end.y)
-	var b := Vector3(r.end.x, y, r.end.y)
-	var c := Vector3(r.end.x, y, r.position.y)
-	var d := Vector3(r.position.x, y, r.position.y)
-	_quad(st, a, b, c, d)
+	_quad(st, Vector3(r.position.x, y, r.end.y), Vector3(r.end.x, y, r.end.y),
+		Vector3(r.end.x, y, r.position.y), Vector3(r.position.x, y, r.position.y))
 
 
 func _sloped(st: SurfaceTool, h: Dictionary, lift: float) -> void:
 	var r: Rect2 = h["rect"]
-	var y_at := func(z: float) -> float:
-		var k := clampf(inverse_lerp(float(h["from"]), float(h["to"]), z), 0.0, 1.0)
+	var axis := int(h["axis"])
+	var y_at := func(x: float, z: float) -> float:
+		var k := clampf(inverse_lerp(float(h["from"]), float(h["to"]), x if axis == 0 else z), 0.0, 1.0)
 		return lerpf(h["y0"], h["y1"], k) + lift
-	var near_z := r.end.y
-	var far_z := r.position.y
-	_quad(st, Vector3(r.position.x, y_at.call(near_z), near_z),
-		Vector3(r.end.x, y_at.call(near_z), near_z),
-		Vector3(r.end.x, y_at.call(far_z), far_z),
-		Vector3(r.position.x, y_at.call(far_z), far_z))
+	var x0 := r.position.x
+	var x1 := r.end.x
+	var z0 := r.position.y
+	var z1 := r.end.y
+	_quad(st, Vector3(x0, y_at.call(x0, z1), z1), Vector3(x1, y_at.call(x1, z1), z1),
+		Vector3(x1, y_at.call(x1, z0), z0), Vector3(x0, y_at.call(x0, z0), z0))
 
 
-## Lamps on the walls, hazard paint round the doors, pipe runs along the wall
-## tops — the cheap dressing that turns grey boxes into a factory.
-func _build_details() -> void:
-	var glow := SurfaceTool.new()
-	glow.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for spec in lights:
-		if spec.get("bare", false):
-			continue
-		var p: Vector3 = spec["pos"]
-		_cube(glow, p + Vector3(-0.22, -0.1, -0.22), p + Vector3(0.22, 0.1, 0.22))
-	var glow_mat := StandardMaterial3D.new()
-	glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	glow_mat.albedo_color = Color8(255, 226, 170)
-	_commit(glow, glow_mat)
-
-	# pipe runs along the tops of the long walls
-	var pipes := SurfaceTool.new()
-	pipes.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for b in boxes:
-		if b["kind"] != "wall":
-			continue
-		var mn: Vector2 = b["min"]
-		var mx: Vector2 = b["max"]
-		var size := mx - mn
-		if maxf(size.x, size.y) < 8.0:
-			continue
-		var top: float = b["y1"]
-		if size.x > size.y:
-			_cube(pipes, Vector3(mn.x, top, mn.y + 0.15), Vector3(mx.x, top + 0.35, mn.y + 0.5))
-		else:
-			_cube(pipes, Vector3(mn.x + 0.15, top, mn.y), Vector3(mn.x + 0.5, top + 0.35, mx.y))
-	_commit(pipes, _mats["pipe"])
-
-	# machinery dressing on the island: indicator panels that read from above
-	var panel := SurfaceTool.new()
-	panel.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for z in [-80.0, -88.0, -96.0, -104.0]:
-		_cube(panel, Vector3(30.95, 1.4, z - 1.0), Vector3(31.02, 2.2, z + 1.0))
-		_cube(panel, Vector3(35.98, 1.4, z - 1.0), Vector3(36.05, 2.2, z + 1.0))
-	var panel_mat := StandardMaterial3D.new()
-	panel_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	panel_mat.albedo_color = Color8(90, 255, 170)
-	_commit(panel, panel_mat)
-
-
+## The core: a column of light up to the roof, collared, with the mains
+## running off it overhead; and the access door behind it, the end of the line.
 func _build_core() -> void:
 	var core := MeshInstance3D.new()
 	var mesh := CylinderMesh.new()
-	mesh.top_radius = 3.2
-	mesh.bottom_radius = 3.4
-	mesh.height = 9.0
+	mesh.top_radius = 3.0
+	mesh.bottom_radius = 3.3
+	mesh.height = 12.0
 	mesh.radial_segments = 18
 	core.mesh = mesh
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/core.gdshader")
 	core.material_override = mat
-	core.position = core_pos + Vector3(0, 4.5, 0)
+	core.position = core_pos + Vector3(0, 6.0, 0)
 	add_child(core)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for y in [0.4, 4.2, 8.4, 12.0]:
+		HallKit.prism(st, core_pos + Vector3(0, y, 0), 3.6, 0.5, 18)
+	for a in 4:
+		var dir := Vector3(cos(a * PI * 0.5 + 0.4), 0, sin(a * PI * 0.5 + 0.4))
+		var from := core_pos + dir * 2.2 + Vector3.UP * 12.2
+		var to := core_pos + dir * 11.0 + Vector3.UP * (HallKit.CEIL - 0.4)
+		var mid := (from + to) * 0.5
+		var length := from.distance_to(to)
+		var basis := Basis.looking_at((to - from).normalized(), Vector3.UP if absf(dir.y) < 0.9 else Vector3.RIGHT)
+		HallKit.box(st, mid, Vector3(0.9, 0.9, length), basis)
+	HallKit.commit(self, st, _mat("struct3"))
+	lights.append({"pos": core_pos + Vector3(0, 6.0, 0), "color": Color8(120, 255, 200),
+		"range": 18.0, "energy": 2.6})
 
-	# the access door in the back wall: the end of the line
 	var door := MeshInstance3D.new()
 	var dm := BoxMesh.new()
-	dm.size = Vector3(5.6, 3.6, 0.2)
+	dm.size = Vector3(5.6, 4.0, 0.2)
 	door.mesh = dm
 	var door_mat := StandardMaterial3D.new()
 	door_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	door_mat.albedo_color = Color8(80, 255, 190)
 	door.material_override = door_mat
-	door.position = Vector3(34, 1.8, -194.95)
+	var c := goal.get_center()
+	door.position = Vector3(c.x, 2.0, goal.position.y - 0.05)
 	add_child(door)
+	lights.append({"pos": Vector3(c.x, 3.0, goal.position.y + 2.5), "color": Color8(110, 255, 200),
+		"range": 9.0, "energy": 1.4})
 
 
 func _build_door(d: Dictionary) -> void:
 	var b: Dictionary = d["box"]
 	var mn: Vector2 = b["min"]
 	var mx: Vector2 = b["max"]
+	var h: float = d["h"]
+	var size := mx - mn
 	var node := MeshInstance3D.new()
 	var mesh := BoxMesh.new()
-	mesh.size = Vector3(mx.x - mn.x, WALL_H, mx.y - mn.y)
+	# a little thinner than the wall it hides in, so it never shows through it
+	if size.x < size.y:
+		mesh.size = Vector3(size.x * 0.6, h, size.y)
+	else:
+		mesh.size = Vector3(size.x, h, size.y * 0.6)
 	node.mesh = mesh
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/blast_door.gdshader")
 	node.material_override = mat
-	node.position = Vector3((mn.x + mx.x) * 0.5, WALL_H * 1.5, (mn.y + mx.y) * 0.5)
+	node.position = Vector3((mn.x + mx.x) * 0.5, h * 1.5, (mn.y + mx.y) * 0.5)
 	add_child(node)
 	d["node"] = node
 	_set_door_y(d, 1.0)
@@ -789,7 +1361,8 @@ func _build_door(d: Dictionary) -> void:
 
 func _set_door_y(d: Dictionary, open_k: float) -> void:
 	var node: MeshInstance3D = d["node"]
-	node.position.y = WALL_H * 0.5 + open_k * (WALL_H - 0.25)
+	var h: float = d["h"]
+	node.position.y = h * 0.5 + open_k * (h - 0.25)
 	node.visible = open_k < 0.995
 
 
@@ -801,7 +1374,7 @@ func _build_laser(l: Dictionary) -> void:
 	var beam := MeshInstance3D.new()
 	var mesh := BoxMesh.new()
 	var length := a.distance_to(b)
-	mesh.size = Vector3(length, 0.035, 0.035)
+	mesh.size = Vector3(length, 0.04, 0.04)
 	beam.mesh = mesh
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/laser.gdshader")
@@ -812,17 +1385,34 @@ func _build_laser(l: Dictionary) -> void:
 	beam.position = Vector3(mid.x, y, mid.y)
 	beam.rotation.y = -atan2(b.y - a.y, b.x - a.x)
 	root.add_child(beam)
-	# emitters at either end
 	for end in [a, b]:
 		var post := MeshInstance3D.new()
 		var pm := BoxMesh.new()
-		pm.size = Vector3(0.18, y - float(l["floor"]) + 0.2, 0.18)
+		pm.size = Vector3(0.2, y - float(l["floor"]) + 0.25, 0.2)
 		post.mesh = pm
-		post.material_override = _mats["pipe"]
-		post.position = Vector3(end.x, (y + float(l["floor"])) * 0.5 + 0.1, end.y)
+		post.material_override = _mats["hazard"]
+		post.position = Vector3(end.x, (y + float(l["floor"])) * 0.5 + 0.12, end.y)
 		root.add_child(post)
 	l["node"] = beam
 	l["mat"] = mat
+
+
+## Stencilled hall names and arrows: big, flat, unlit, on the walls.
+func _build_sign(s: Dictionary) -> void:
+	var label := Label3D.new()
+	label.text = s["text"]
+	label.font_size = s["size"]
+	label.pixel_size = 0.0075
+	label.modulate = s["color"]
+	label.outline_size = 0
+	label.shaded = false
+	label.double_sided = false
+	label.no_depth_test = false
+	label.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	var face: Vector2 = s["face"]
+	label.position = s["pos"]
+	label.rotation.y = atan2(face.x, face.y)
+	add_child(label)
 
 
 # ---- live state -------------------------------------------------------------

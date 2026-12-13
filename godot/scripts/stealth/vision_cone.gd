@@ -15,6 +15,10 @@ var half_deg := 24.0
 var reach := 10.0
 var floor_y := 0.0
 var occluders: Array = []
+## Cones aimed along a raised walkway are clipped to it: past its edge there
+## is only air, and what cannot be drawn cannot be tested either.
+var clip := Rect2()
+var near := 0.08                 ## a camera cannot see straight down its own pole
 
 var _mat: ShaderMaterial
 var _occ_at := Vector2(INF, INF)
@@ -44,6 +48,17 @@ func setup(lvl: Level, max_reach: float, max_half_deg: float) -> void:
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	extra_cull_margin = max_reach
 	top_level = true
+	set_limits(Rect2(), 0.08)
+
+
+func set_limits(clip_rect: Rect2, near_radius: float) -> void:
+	clip = clip_rect
+	near = near_radius
+	var c := Vector4(-1e5, -1e5, 1e5, 1e5)
+	if clip.has_area():
+		c = Vector4(clip.position.x, clip.position.y, clip.end.x, clip.end.y)
+	_mat.set_shader_parameter("clip_rect", c)
+	_mat.set_shader_parameter("near_r", near)
 
 
 ## Point the cone. Cheap to call every frame; the occluder list is only
@@ -100,7 +115,9 @@ func sees(head: Vector3) -> float:
 		return 0.0
 	var to := Vector2(head.x - eye.x, head.z - eye.z)
 	var d := to.length()
-	if d > reach or d < 0.05:
+	if d > reach or d < maxf(near, 0.05):
+		return 0.0
+	if clip.has_area() and not clip.has_point(Vector2(head.x, head.z)):
 		return 0.0
 	var c := (to / d).dot(facing)
 	var edge := cos(deg_to_rad(half_deg))
@@ -122,7 +139,9 @@ func would_see_standing(p: Vector2, feet_y: float, angle_slack_deg: float = 0.0)
 	var head := Vector3(p.x, feet_y + StealthTuning.STAND_HEAD, p.y)
 	var to := Vector2(head.x - eye.x, head.z - eye.z)
 	var d := to.length()
-	if d > reach + 0.6 or d < 0.05:
+	if d > reach + 0.6 or d < maxf(near, 0.05):
+		return false
+	if clip.has_area() and not clip.has_point(p):
 		return false
 	if (to / d).dot(facing) < cos(deg_to_rad(half_deg + angle_slack_deg)):
 		return false

@@ -398,7 +398,7 @@ func _tuck_spot() -> Vector2:
 	var best := guard.pos
 	var best_d := 3.2
 	for b in level.boxes:
-		if b["kind"] in ["door"] or b["open"]:
+		if b["kind"] in ["door", "wall"] or b["open"] or not b["see"]:
 			continue
 		var mn: Vector2 = b["min"]
 		var mx: Vector2 = b["max"]

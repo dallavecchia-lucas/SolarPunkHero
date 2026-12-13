@@ -9,8 +9,12 @@ extends RefCounted
 # ---- the thumb --------------------------------------------------------------
 ## Steering is a slider, not a stick: the character moves laterally by however
 ## far the thumb moves, so weaving round a pillar is as precise as the thumb.
-const STEER_M_PER_PX := 0.06          ## lateral metres per pixel of drag
-const STEER_MAX_SPEED := 7.5          ## cap, so a flick does not teleport
+## A hall is 28 m across and a screen is 180 px, so a thumb held against
+## either edge keeps drifting that way — the slider runs on past the glass.
+const STEER_M_PER_PX := 0.085         ## lateral metres per pixel of drag
+const STEER_MAX_SPEED := 8.5          ## cap, so a flick does not teleport
+const EDGE_PX := 18.0                 ## this close to a side of the screen...
+const EDGE_DRIFT := 4.5               ## ...drifts that way at this many m/s
 ## Pulling the thumb down from where it landed lowers the stance. The anchor
 ## follows the thumb UP, so pushing forward always restores the jog at once.
 const CREEP_RANGE_PX := 46.0
@@ -40,15 +44,20 @@ const VAULT_TIME := 0.5
 const VAULT_MIN_SPEED := 4.2
 
 # ---- camera -----------------------------------------------------------------
-## Elevated and steep: ~38 degrees down, against the ~23 of a stock runner, so
-## the floor — where the cones, rings and shadows are painted — fills the frame
-## and the threats sit in the top two thirds, clear of the thumb.
-const CAM_PITCH_DEG := 38.0
-const CAM_DIST := 8.6
-const CAM_FOV := 62.0
-const CAM_LOOK_AHEAD := 3.2           ## the camera aims this far in front of you
-const CAM_PEEK := 7.0                 ## extra look-around a creep buys at a blind corner
+## A chase camera that shows the room: behind and above, but low enough that
+## the frame reaches up past the galleries to the trusses — the halls are the
+## point. Still steeper than a stock runner's, so the cones and rings painted on
+## the floor read, and the runner sits low in the frame, the threats above it,
+## clear of the thumb.
+const CAM_PITCH_DEG := 15.0
+const CAM_DIST := 9.4
+const CAM_FOV := 72.0
+const CAM_LOOK_AHEAD := 4.8           ## the camera aims this far in front of you
+const CAM_LOOK_UP := 1.8              ## ...and this high off the floor
+const CAM_PEEK := 7.0                 ## extra look-around a creep buys at a door
 const OTS_FOV := 48.0                 ## over-the-shoulder, in CQC
+const FOG_BEGIN := 16.0
+const FOG_END := 96.0
 
 # ---- noise ------------------------------------------------------------------
 const NOISE_JOG := 4.0                ## ring radius at a jog on plain concrete

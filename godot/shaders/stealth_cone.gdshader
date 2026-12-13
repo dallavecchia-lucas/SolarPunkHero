@@ -33,6 +33,8 @@ uniform vec2 box_y[24];
 uniform vec4 tint : source_color = vec4(0.47, 0.86, 1.0, 1.0);
 uniform float strength = 1.0;      // 0 = off (EMP, knocked out)
 uniform float scan_speed = 4.0;
+uniform vec4 clip_rect = vec4(-100000.0, -100000.0, 100000.0, 100000.0);   // min.xz, max.xz
+uniform float near_r = 0.08;      // blind under a camera's own mount
 
 varying vec3 wpos;
 
@@ -76,7 +78,8 @@ void fragment() {
 	if (strength <= 0.001) discard;
 	vec2 to = wpos.xz - eye.xz;
 	float dist = length(to);
-	if (dist > reach || dist < 0.08) discard;
+	if (dist > reach || dist < near_r) discard;
+	if (wpos.x < clip_rect.x || wpos.z < clip_rect.y || wpos.x > clip_rect.z || wpos.z > clip_rect.w) discard;
 	vec2 dir = to / dist;
 	float c = dot(dir, facing);
 	if (c < cos_half) discard;

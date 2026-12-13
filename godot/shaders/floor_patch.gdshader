@@ -12,6 +12,7 @@ uniform int kind = 1;
 uniform sampler2D grate_tex : source_color, filter_nearest_mipmap, repeat_enable;
 uniform sampler2D plate_tex : source_color, filter_nearest_mipmap, repeat_enable;
 uniform sampler2D deck_tex : source_color, filter_nearest_mipmap, repeat_enable;
+uniform float heat = 0.15;        // how much of the plant's glow comes up through a grate
 
 varying vec3 wpos;
 
@@ -45,12 +46,16 @@ void fragment() {
 		rough = 1.0;
 	} else if (kind == 2) {
 		vec3 g = texture(grate_tex, p / 1.4).rgb;
-		col = g * vec3(1.35, 1.15, 0.95);
-		metal = 0.55;
-		rough = 0.45;
-		// a hot glow from the plant underneath, through the holes
-		float holes = 1.0 - smoothstep(0.05, 0.25, dot(g, vec3(0.33)));
-		emit = vec3(0.35, 0.12, 0.03) * holes * 0.6;
+		// the rust pulled most of the way to steel: a grate is a bright,
+		// busy floor, but it must not drown the cones painted over it
+		float lum = dot(g, vec3(0.33));
+		col = mix(vec3(lum) * vec3(1.0, 0.97, 0.92), g, 0.35) * 1.15;
+		metal = 0.5;
+		rough = 0.55;
+		// the plant underneath, glowing up through the holes
+		float holes = 1.0 - smoothstep(0.05, 0.25, lum);
+		col *= 1.0 - holes * 0.6;
+		emit = vec3(0.95, 0.32, 0.06) * holes * heat * (0.8 + 0.2 * sin(TIME * 1.3 + p.x * 0.4));
 	} else if (kind == 3) {
 		vec2 cell = floor(p * 6.0);
 		float h = hash(cell);

@@ -60,6 +60,7 @@ var _last_step := 0
 var _swallow_tap := false
 var _reticle := {}
 var _ambient := Color8(96, 106, 128)
+var _hall := -1
 
 
 func _ready() -> void:
@@ -75,26 +76,26 @@ func _build_world() -> void:
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_light_color = Color8(14, 16, 22)
-	env.fog_depth_begin = 16.0
-	env.fog_depth_end = 46.0
-	env.fog_depth_curve = 1.3
+	env.fog_depth_begin = StealthTuning.FOG_BEGIN
+	env.fog_depth_end = StealthTuning.FOG_END
+	env.fog_depth_curve = 1.4
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = _ambient
-	env.ambient_light_energy = 0.95
+	env.ambient_light_energy = 1.15
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
 
 	var key := DirectionalLight3D.new()
-	key.rotation_degrees = Vector3(-58, 30, 0)
-	key.light_energy = 0.7
+	key.rotation_degrees = Vector3(-62, 24, 0)
+	key.light_energy = 1.0
 	key.light_color = Color8(190, 205, 255)
 	add_child(key)
 
 	camera = Camera3D.new()
 	camera.fov = StealthTuning.CAM_FOV
 	camera.near = 0.05
-	camera.far = 120.0
+	camera.far = 160.0
 	add_child(camera)
 
 	level = Level.new()
@@ -203,6 +204,8 @@ func _restart_at(index: int) -> void:
 	var sec: Dictionary = level.sections[index]
 	player.place(sec["spawn"], sec["heading"])
 	section = index
+	_hall = -1
+	_palette(1.0)
 	armor = StealthTuning.ARMOR_MAX
 	lure_charges = maxi(lure_charges, 2)
 	thumb.reset()
@@ -534,7 +537,7 @@ func _check_cqc() -> void:
 	if player.vaulting or player.knock_t > 0.0 or not player.running:
 		return
 	if player.feet_y > 0.6:
-		return                          # up on the catwalk: nobody to reach
+		return                          # up on the gallery: nobody to reach
 	var best: Guard = null
 	var best_d := INF
 	for g in guards + pursuers:
@@ -700,22 +703,31 @@ func _chase_view(snap: bool = false) -> Transform3D:
 		want_peek = smoothstep(0.3, 0.9, player.creep)
 	_peek_k = move_toward(_peek_k, want_peek, real_dt * 1.6)
 	var fwd := _cam_fwd
-	var look := p + Vector3(fwd.x, 0, fwd.y) * StealthTuning.CAM_LOOK_AHEAD + Vector3.UP * 0.8
+	var look := p + Vector3(fwd.x, 0, fwd.y) * StealthTuning.CAM_LOOK_AHEAD \
+		+ Vector3.UP * StealthTuning.CAM_LOOK_UP
 	if _peek_k > 0.0:
 		var to := (_peek_point - player.pos).normalized()
 		var k := _peek_k * _peek_k * (3.0 - 2.0 * _peek_k)
 		fwd = fwd.slerp(to, k * 0.45).normalized()
-		look = look.lerp(Vector3(_peek_point.x, p.y + 0.8, _peek_point.y), k * 0.4)
+		look = look.lerp(Vector3(_peek_point.x, p.y + StealthTuning.CAM_LOOK_UP, _peek_point.y), k * 0.4)
 	var pitch := deg_to_rad(StealthTuning.CAM_PITCH_DEG)
 	var want := look + Vector3(-fwd.x, 0, -fwd.y) * cos(pitch) * StealthTuning.CAM_DIST \
 		+ Vector3.UP * sin(pitch) * StealthTuning.CAM_DIST
+	want = level.cam_clamp(want, player.pos)
+	# and under the second gallery, whatever the runner is standing on
+	want.y = minf(want.y, HallKit.DECK_YS[1] - 0.9)
 	if snap:
 		_cam_pos = want
 		_cam_look = look
 	else:
 		_cam_pos = _cam_pos.lerp(want, clampf(real_dt * 5.0, 0.0, 1.0))
 		_cam_look = _cam_look.lerp(look, clampf(real_dt * 7.0, 0.0, 1.0))
-	return Transform3D(Basis.IDENTITY, _cam_pos).looking_at(_cam_look, Vector3.UP)
+	# never inside a container or the machine: slide in along the line to the
+	# runner's head until the lens is clear of it
+	var eye := player.head() + Vector3.UP * 0.4
+	var t := level.camera_block(eye, _cam_pos)
+	var cam := eye.lerp(_cam_pos, maxf(t - 0.04, 0.12)) if t < 1.0 else _cam_pos
+	return Transform3D(Basis.IDENTITY, cam).looking_at(_cam_look, Vector3.UP)
 
 
 func _update_camera(_delta: float) -> void:
@@ -730,12 +742,32 @@ func _update_camera(_delta: float) -> void:
 	camera.global_transform = t
 	camera.fov = lerpf(StealthTuning.CAM_FOV, StealthTuning.OTS_FOV, k) - cqc.punch * 4.0
 
-	# the lights go red in a lockdown
+	_palette(clampf(real_dt * 1.5, 0.0, 1.0))
+
+
+## Each hall keeps the runner's palette for its variant — the air, the fog and
+## the light on the bodies — and walking through a door crossfades to the next.
+## In a lockdown everything pulses red.
+func _palette(k: float) -> void:
+	var i := level.hall_at(player.pos)
+	if i >= 0:
+		_hall = i
+	if _hall < 0:
+		return
+	var v: Dictionary = Tuning.VARIANTS[int(level.halls[_hall]["variant"])]
+	var dark: Color = v["dark"]
+	var strip: Color = v["strip"]
+	var fog := dark.lerp(strip, 0.18)
+	var amb := Color8(96, 106, 128).lerp(strip, 0.3)
+	_ambient = _ambient.lerp(amb, k)
+	env.background_color = env.background_color.lerp(dark, k)
 	if lockdown:
 		var pulse := 0.5 + 0.5 * sin(stats["time"] * 7.0)
 		env.ambient_light_color = _ambient.lerp(Color8(200, 30, 20), 0.35 + 0.3 * pulse)
+		env.fog_light_color = fog.lerp(Color8(120, 10, 6), 0.3 + 0.25 * pulse)
 	else:
-		env.ambient_light_color = env.ambient_light_color.lerp(_ambient, clampf(real_dt * 3.0, 0.0, 1.0))
+		env.ambient_light_color = env.ambient_light_color.lerp(_ambient, maxf(k, clampf(real_dt * 3.0, 0.0, 1.0)))
+		env.fog_light_color = env.fog_light_color.lerp(fog, maxf(k, clampf(real_dt * 3.0, 0.0, 1.0)))
 
 
 func _update_hud() -> void:

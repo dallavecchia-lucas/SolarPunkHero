@@ -210,7 +210,7 @@ func place(at: Vector2, dir: Vector2) -> void:
 	pos = at
 	heading = dir.normalized()
 	facing = heading
-	feet_y = level.floor_y(pos)
+	feet_y = level.floor_y(pos, 1000.0)       # stood on the highest floor here
 	speed = 0.0
 	creep = 0.0
 	vaulting = false
@@ -253,7 +253,7 @@ func move(delta: float, steer_px: float, want_creep: float) -> void:
 		var k := clampf(knock_t / 0.45, 0.0, 1.0)
 		pos += _knock_dir * StealthTuning.KNOCKBACK * 2.2 * k * delta
 		pos = level.collide(pos, StealthTuning.RADIUS, feet_y, body_top())
-		feet_y = level.floor_y(pos)
+		feet_y = level.floor_y(pos, feet_y)
 		moved = pos.distance_to(before)
 		_sync_transform()
 		return
@@ -289,7 +289,7 @@ func move(delta: float, steer_px: float, want_creep: float) -> void:
 	if absf(side) > 0.0001 and (pos - before).dot(right()) * signf(side) < absf(side) * 0.5:
 		_lateral = 0.0
 	blocked_ahead = (pos - before).dot(heading) < speed * delta * 0.35
-	feet_y = level.floor_y(pos)
+	feet_y = level.floor_y(pos, feet_y)
 	moved = pos.distance_to(before)
 
 	var vel := (pos - before) / maxf(delta, 0.0001)
@@ -327,13 +327,13 @@ func _step_vault(delta: float) -> void:
 	var ignore: Variant = _vault.get("box")
 	var at := _vault_from + _vault_dir * _vault_len * t
 	pos = level.collide(at, StealthTuning.RADIUS, _vault_floor, 0.2, ignore)
-	var floor_here := level.floor_y(pos)
+	var floor_here := level.floor_y(pos, _vault_floor)
 	var clear := float(_vault["top"]) - _vault_floor + 0.18
 	feet_y = maxf(floor_here, _vault_floor + clear * sin(PI * t) * 1.1)
 	speed = maxf(speed, StealthTuning.VAULT_MIN_SPEED)
 	if t >= 1.0:
 		vaulting = false
-		feet_y = level.floor_y(pos)
+		feet_y = level.floor_y(pos, _vault_floor)
 	_sync_transform()
 
 
