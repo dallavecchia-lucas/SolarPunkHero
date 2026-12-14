@@ -1044,3 +1044,23 @@ func _script_watchers() -> void:
 	print("  landed y=%.1f state=%d interest=(%.1f,%.1f) investigating=%s" % [p.feet_y, s.state,
 		s.interest.x - CoreShaft.CENTRE.x, s.interest.y - CoreShaft.CENTRE.y, str(s.investigating)])
 
+
+
+## What the Sky-Watcher's light looks like from the glide off the board.
+func _script_conelook() -> void:
+	await _hook()
+	lift()
+	await _wait(4)
+	quiet_guards()
+	var g := wake("SKY-WATCHER")
+	var o := wake("OVERLOOK SENTRY")
+	for v in [["c0_board_tip", S(7, 9), 0.0, Vector2(0, -1), Infiltrator.Mode.GLIDE],
+			["c1_glide", S(9, 2), -2.5, Vector2(0, -1), Infiltrator.Mode.GLIDE],
+			["c2_w1", S(-21, 10), 9.0, Vector2(0, -1), Infiltrator.Mode.GROUND]]:
+		put(v[1], v[2], v[3], v[4])
+		g.reset()
+		o.reset()
+		game.player.running = true
+		await _wait(10)
+		shot(v[0])
+		game.player.mode = v[4]

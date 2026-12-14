@@ -144,7 +144,8 @@ func aim3(at_eye: Vector3, axis: Vector3, half: float, length: float, tint: Colo
 	_mat.set_shader_parameter("calm_color", tint)
 	_mat.set_shader_parameter("alert_color", tint)
 	_mat.set_shader_parameter("alert", 0.0 if tint.b > 0.5 else 1.0)
-	_mat.set_shader_parameter("fade", 0.34 * strength)
+	# seen from across the pipe, not up close like the runner's sentinels
+	_mat.set_shader_parameter("fade", 0.8 * strength)
 	visible = strength > 0.001
 
 
