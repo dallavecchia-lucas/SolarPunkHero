@@ -276,8 +276,10 @@ SCRIPT=senses OUT=/tmp/senses godot --path . --fixed-fps 30 res://tools/stealth_
   4. The balcony must walk to the breaker, then off its north end.
   5. Drop through the grid, then deliberately onto a beam.
   6. Walk to the intake. Expect `goal=CORE INTAKE`.
-- `watchers` — the pitched cones. A glide straight past the core must be
-  spotted by the Sky-Watcher, while the rim route and a low pass must not be.
+- `watchers` — the pitched cones. Her sweep starts at a random phase, so each
+  glide is flown at four phases. A glide straight past the core must be
+  spotted by the Sky-Watcher at one or more of them; the rim route and a low
+  pass must never be.
   An untucked hang must be seen by the Overlook Sentry and a tucked one must
   not. A hard landing must bring the Bridge Sweeper over.
 - `ascent` — hands off but for the choice, a tap on each pad and the

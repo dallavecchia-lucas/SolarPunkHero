@@ -1133,21 +1133,25 @@ func _script_watchers() -> void:
 	lift()
 	await _wait(6)
 	var p: Infiltrator = game.player
+	# her sweep starts at a random phase: try each run at four of them
 	for run in [["straight past the core", S(9, 8), -2.0, Vector2(0, -1)],
 			["the rim route", S(21, 6), -6.0, Vector2(0, -1)],
 			["low, under her cone", S(-9, 4), -11.0, Vector2(0, -1)]]:
-		quiet_guards()
-		var g := wake("SKY-WATCHER")
-		put(run[1], run[2], run[3], Infiltrator.Mode.GLIDE)
-		var peak := 0.0
-		var seen_f := 0
-		for f in 90:
-			await get_tree().process_frame
-			peak = maxf(peak, g.awareness)
-			if g.cone.sees(p.head()) > 0.0:
-				seen_f += 1
-		print("  sky-watcher vs glider, %s: frames in cone=%d peak awareness=%.2f state=%d" % [
-			run[0], seen_f, peak, g.state])
+		var line := ""
+		for phase in [0.0, PI * 0.5, PI, PI * 1.5]:
+			quiet_guards()
+			var g := wake("SKY-WATCHER")
+			g._sweep = phase
+			put(run[1], run[2], run[3], Infiltrator.Mode.GLIDE)
+			var peak := 0.0
+			var seen_f := 0
+			for f in 90:
+				await get_tree().process_frame
+				peak = maxf(peak, g.awareness)
+				if g.cone.sees(p.head()) > 0.0:
+					seen_f += 1
+			line += "  [%d frames, peak %.2f, state %d]" % [seen_f, peak, g.state]
+		print("  sky-watcher vs glider, %s:%s" % [run[0], line])
 	shot("w_watcher")
 
 	print("== the sentry and a hang")
