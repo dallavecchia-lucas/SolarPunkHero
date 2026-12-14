@@ -222,15 +222,21 @@ func _draw_hud() -> void:
 
 ## The interchange: UP across the top, DOWN across the bottom, the one the
 ## thumb has picked lit and boxed, and what to do in between.
+## The interchange's two ways, sliding in from the top and the bottom as the
+## somersault opens out into the hold.
 func _choice(ch: Dictionary, size: Vector2) -> void:
 	var w := size.x
 	var h := size.y
 	var pick: int = ch["pick"]
-	_way(Rect2(8, 36, w - 16, 46), true, pick, Color8(255, 210, 90), "UP", "SNAP-HOOK",
-		"CLIMB TO THE CORE CROWN")
-	_way(Rect2(8, h * 0.74, w - 16, 46), false, pick, Color8(120, 255, 200), "DOWN", "WINGS",
-		"GLIDE TO THE CORE INTAKE")
-	var a := 0.6 + 0.4 * sin(_clock * 4.0)
+	var f: float = ch.get("ready", 1.0)
+	if f <= 0.01:
+		return
+	var slide := (1.0 - f) * 34.0
+	_way(Rect2(8, 36 - slide, w - 16, 46), true, pick, Color8(255, 210, 90), "UP", "SNAP-HOOK",
+		"CLIMB TO THE CORE CROWN", f)
+	_way(Rect2(8, h * 0.74 + slide, w - 16, 46), false, pick, Color8(120, 255, 200), "DOWN", "WINGS",
+		"GLIDE TO THE CORE INTAKE", f)
+	var a := (0.6 + 0.4 * sin(_clock * 4.0)) * f
 	var y := 96.0
 	match pick:
 		-1:
@@ -238,17 +244,18 @@ func _choice(ch: Dictionary, size: Vector2) -> void:
 		1:
 			_text(Vector2(w * 0.5, h * 0.74 - 8.0), "LIFT TO GO DOWN", 9, Color(0.5, 1, 0.8, a))
 		_:
-			_text(Vector2(w * 0.5, y), "THE INTERCHANGE", 9, Color(1, 1, 1, 0.95))
-			_text(Vector2(w * 0.5, y + 10), "DRAG UP OR DOWN TO LOOK AND PICK", 6, Color(1, 1, 1, 0.85))
-			_text(Vector2(w * 0.5, y + 18), "THEN LIFT  -  OR TAP A WAY", 6, Color(1, 1, 1, 0.85))
+			_text(Vector2(w * 0.5, y), "THE INTERCHANGE", 9, Color(1, 1, 1, 0.95 * f))
+			_text(Vector2(w * 0.5, y + 10), "DRAG UP OR DOWN TO LOOK AND PICK", 6, Color(1, 1, 1, 0.85 * f))
+			_text(Vector2(w * 0.5, y + 18), "THEN LIFT  -  OR TAP A WAY", 6, Color(1, 1, 1, 0.85 * f))
 
 
-func _way(r: Rect2, up: bool, pick: int, col: Color, word: String, tool: String, line: String) -> void:
+func _way(r: Rect2, up: bool, pick: int, col: Color, word: String, tool: String, line: String,
+		fade: float = 1.0) -> void:
 	var mine := (pick == -1) if up else (pick == 1)
 	var other := pick != 0 and not mine
 	var c := col
-	c.a = 1.0 if mine else (0.35 if other else 0.75)
-	_canvas.draw_rect(r, Color(0, 0, 0, 0.55 if mine else 0.4))
+	c.a = (1.0 if mine else (0.35 if other else 0.75)) * fade
+	_canvas.draw_rect(r, Color(0, 0, 0, (0.55 if mine else 0.4) * fade))
 	if mine:
 		var pulse := 1.0 + 0.6 * (0.5 + 0.5 * sin(_clock * 8.0))
 		_canvas.draw_rect(r, c, false, pulse)

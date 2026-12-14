@@ -74,9 +74,15 @@ var _unfold_touch := false       ## this touch opened the wings: its tap is not 
 var _line_mesh: ImmediateMesh
 var _fov := StealthTuning.CAM_FOV
 var start_at := 0                ## ?shaft (or -- --shaft): start at the shaft's ledge
-var choosing := false            ## stopped at the shaft's interchange, choosing a way
+var choosing := false            ## in the air over the interchange, choosing a way
 var _pick := 0                   ## the interchange: -1 up, +1 down, 0 neither (yet)
-var _look := 0.0                 ## ...and the camera's tilt there, -1 up .. +1 down
+var _look := 0.0                 ## ...and the look there, -1 up .. +1 down, on a spring
+var _look_vel := 0.0
+var _yaw := 0.0                  ## ...swung round her by the thumb's sideways drag
+var _yaw_want := 0.0
+var _queued := 0                 ## a way taken mid-somersault: taken as it opens out
+var _held := false               ## the somersault is over and she is hanging
+var _unslow_t := -1.0            ## real seconds since a way was taken; -1 when not easing back
 
 
 func _ready() -> void:
@@ -251,6 +257,12 @@ func _restart_at(index: int) -> void:
 	choosing = false
 	_pick = 0
 	_look = 0.0
+	_look_vel = 0.0
+	_yaw = 0.0
+	_yaw_want = 0.0
+	_queued = 0
+	_held = false
+	_unslow_t = -1.0
 	_line_mesh.clear_surfaces()
 	thumb.reset()
 	_snap_camera()
@@ -299,9 +311,9 @@ func _on_tap(at: Vector2) -> void:
 	if choosing:
 		var h := get_viewport().get_visible_rect().size.y
 		if at.y < h * 0.28:
-			_commit(-1)
+			_take(-1)
 		elif at.y > h * 0.72:
-			_commit(1)
+			_take(1)
 		return
 	match player.mode:
 		Infiltrator.Mode.MANTLE:
@@ -369,7 +381,7 @@ func _on_release() -> void:
 		return
 	if choosing:
 		if _pick != 0:
-			_commit(_pick)
+			_take(_pick)
 		return
 	match player.mode:
 		Infiltrator.Mode.GLIDE:
@@ -428,7 +440,7 @@ func _play(delta: float) -> void:
 	var steer := thumb.take_steer()
 	thumb.edge_drift = not player.on_line() and not choosing
 	if choosing:
-		_choose()
+		_choose(steer)
 	elif not cqc.active:
 		player.move(delta, steer, thumb.creep if thumb.down else 0.0, thumb.vert, thumb.down)
 		var wire: Variant = player.laser_contact()
@@ -521,7 +533,7 @@ func _player_events() -> void:
 		match e["type"]:
 			"takeoff":
 				thumb.recentre()
-				if player.mode == Infiltrator.Mode.GLIDE:
+				if player.mode == Infiltrator.Mode.GLIDE and not e.get("quiet", false):
 					hud.popup("WINGS", Color8(120, 255, 200))
 				sfx.play("whoosh", -4.0, 0.7)
 			"fold":
@@ -556,38 +568,63 @@ func _player_events() -> void:
 	player.events.clear()
 
 
-## THE INTERCHANGE. Out of hall D's door onto the junction ledge, and the
-## ledge's flow stops you at its brink: nothing moves you on until you have
-## chosen. The camera hangs out over the well, and the thumb looks around
-## with it — drag up and it climbs the west wall to the hook anchors, drag
-## down and it drops over the end of the wing board. Far enough either way
-## picks that way; lift to take it (or tap the way, top or bottom).
+## THE INTERCHANGE — the runner's crossing, in the shaft. Out of hall D's
+## door the ledge's flow runs you at the brink, the run winding down into
+## slow motion over the last few metres, and at the railing she throws the
+## runner's somersault out over the well. The world drops into bullet time
+## and she hangs there, weightless, drifting, while the thumb looks around:
+## drag up and the view swings up the west wall onto the first hook anchor
+## and her hook arm comes up; drag down and it tips over into the drop and
+## she leans into it. Far enough either way picks that way; lift to take it
+## (or tap a way, top or bottom) — the hook flies from the air, or the wings
+## snap open. Lift mid-somersault and it is taken as she opens out.
 func _check_interchange() -> void:
 	if choosing or level.shaft == null or level.shaft.route != "" or cqc.active \
 			or player.mode != Infiltrator.Mode.GROUND or not player.running:
 		return
 	var deck: String = level.shaft.deck_at(player.pos, player.feet_y).get("name", "")
-	# walking onto the spur or the board is a choice too
+	# walking round onto the spur or the board is a choice too
 	if deck == "SPUR":
 		_commit(-1)
 		return
 	if deck == "BOARD":
 		_commit(1)
 		return
-	var at := player.pos - CoreShaft.CENTRE
-	if deck != "J0" or (player.pos.distance_to(CoreShaft.CHOICE) > 0.9 and at.y > 22.4):
+	if deck != "J0" or player.vaulting or _brink_dist() > 0.0:
 		return
+	_start_leap()
+
+
+## Metres short of the take-off on the ledge (negative past it), or INF off it.
+func _brink_dist() -> float:
+	if level.shaft == null or level.shaft.deck_at(player.pos, player.feet_y).get("name", "") != "J0":
+		return INF
+	return (player.pos.y - CoreShaft.CENTRE.y) - CoreShaft.BRINK_B - StealthTuning.LEAP_AT
+
+
+func _start_leap() -> void:
 	choosing = true
 	_pick = 0
 	_look = 0.0
-	player.speed = 0.0
-	player.face(Vector2(0, -1))
+	_look_vel = 0.0
+	_yaw = 0.0
+	_yaw_want = 0.0
+	_queued = 0
+	_held = false
+	var a := clampf(player.pos.x - CoreShaft.CENTRE.x, -2.0, 2.0)
+	var apex := Vector3(CoreShaft.CENTRE.x + a, player.feet_y + StealthTuning.LEAP_RISE,
+		CoreShaft.CENTRE.y + StealthTuning.LEAP_APEX_B)
+	player.leap(Vector2(0, -1), apex)
 	thumb.recentre()
-	sfx.play("chime", -12.0, 0.7)
+	sfx.play("whoosh", -5.0, 1.15)
 
 
-func _choose() -> void:
+## The hold. The look is a damped spring pulled after the thumb, so it swings
+## and settles like a body turning in the air rather than snapping like a
+## menu; the sideways drag swings the view round her and drifts back.
+func _choose(steer: float) -> void:
 	var lock := StealthTuning.CHOICE_LOCK
+	var was := _pick
 	if thumb.down:
 		if thumb.vert <= -lock:
 			_pick = -1
@@ -595,18 +632,65 @@ func _choose() -> void:
 			_pick = 1
 		elif absf(thumb.vert) < lock * 0.5:
 			_pick = 0
-	var want := clampf(thumb.vert / lock, -1.0, 1.0) if thumb.down else float(_pick)
-	_look = move_toward(_look, want, real_dt * 3.0)
-	player.speed = 0.0
-	player.face(Vector2(0, -1))
+	if _pick != was and _pick != 0:
+		sfx.play("clank", -14.0, 1.7 if _pick < 0 else 1.3)
+	var want := clampf(thumb.vert / lock, -1.0, 1.0) if thumb.down else float(_queued if _queued != 0 else _pick)
+	_look_vel += ((want - _look) * StealthTuning.LEAP_LOOK_SPRING - _look_vel * StealthTuning.LEAP_LOOK_DAMP) * real_dt
+	_look = clampf(_look + _look_vel * real_dt, -1.2, 1.2)
+	if thumb.down:
+		_yaw_want = clampf(_yaw_want + steer * 0.006, -0.55, 0.55)
+	else:
+		_yaw_want = move_toward(_yaw_want, 0.0, real_dt * 0.6)
+	_yaw = lerpf(_yaw, _yaw_want, clampf(real_dt * 3.0, 0.0, 1.0))
+	if player.mode != Infiltrator.Mode.LEAP:
+		return
+	player.step_leap(real_dt, clampf(_look, -1.0, 1.0), _leap_face())
+	if player.leap_ready():
+		if not _held:
+			_held = true
+			sfx.play("chime", -12.0, 0.7)
+		if _queued != 0:
+			_commit(_queued)
+
+
+## Where she turns to while hanging: out from the brink, round toward the
+## hook anchor as the look goes up, along the glide's line as it goes down.
+func _leap_face() -> Vector2:
+	var sh := level.shaft
+	var base := Vector2(0, -1)
+	var k := clampf(_look, -1.0, 1.0)
+	if k < 0.0:
+		var at: Vector3 = sh.hook_anchor()["pos"]
+		base = base.slerp(Vector2(at.x - player.pos.x, at.z - player.pos.y).normalized(),
+			smoothstep(0.0, 1.0, -k) * 0.85)
+	elif k > 0.0:
+		base = base.slerp(sh.glide_line(player.pos), smoothstep(0.0, 1.0, k))
+	return base.rotated(-_yaw * 0.6)
+
+
+## A way taken: now, or — mid-somersault — as soon as she opens out.
+func _take(way: int) -> void:
+	if player.mode == Infiltrator.Mode.LEAP and not player.leap_ready():
+		_queued = way
+		_pick = way
+		return
+	_commit(way)
 
 
 func _commit(way: int) -> void:
 	choosing = false
 	_pick = 0
+	_queued = 0
 	var up := way < 0
 	level.shaft.choose("up" if up else "down")
 	thumb.recentre()
+	if player.mode == Infiltrator.Mode.LEAP:
+		_unslow_t = 0.0
+		if up:
+			player.hook_to(level.shaft.hook_anchor())
+		else:
+			player.open_wings(level.shaft.glide_line(player.pos))
+			player.events.back()["quiet"] = true     # the way's own popup says it
 	if up:
 		hud.popup("UP  -  SNAP-HOOK", Color8(255, 210, 90))
 		sfx.play("clank", -6.0, 1.2)
@@ -1024,6 +1108,8 @@ func _rating() -> String:
 # ---- time and camera --------------------------------------------------------------
 func _time_scale() -> void:
 	var want := cqc.want_scale if screen == Screen.PLAY else 1.0
+	if screen == Screen.PLAY and not cqc.active:
+		want = minf(want, _leap_scale())
 	if cqc.hitstop > 0.0:
 		Engine.time_scale = 0.02
 	else:
@@ -1031,6 +1117,28 @@ func _time_scale() -> void:
 		Engine.time_scale = move_toward(cur, want, real_dt / StealthTuning.TIME_RAMP)
 	var slow := clampf(inverse_lerp(1.0, StealthTuning.BULLET_TIME, Engine.time_scale), 0.0, 1.0)
 	AudioServer.playback_speed_scale = lerpf(1.0, 0.72, slow)
+
+
+## The interchange's slow motion: the run winds down over the last metres of
+## the ledge, drops into bullet time through the somersault, holds there while
+## she hangs, and comes back up as the hook flies or the wings open.
+func _leap_scale() -> float:
+	if level.shaft == null:
+		return 1.0
+	if _unslow_t >= 0.0:
+		_unslow_t += real_dt
+		if _unslow_t >= StealthTuning.LEAP_UNSLOW:
+			_unslow_t = -1.0
+			return 1.0
+		return lerpf(StealthTuning.BULLET_TIME, 1.0, smoothstep(0.0, 1.0, _unslow_t / StealthTuning.LEAP_UNSLOW))
+	if choosing and player.mode == Infiltrator.Mode.LEAP:
+		return lerpf(StealthTuning.LEAP_APPROACH_SCALE, StealthTuning.BULLET_TIME,
+			smoothstep(0.0, 0.55, player.leap_progress()))
+	if level.shaft.route == "" and player.mode == Infiltrator.Mode.GROUND and player.running:
+		var d := _brink_dist()
+		if d < StealthTuning.LEAP_SLOW_FROM:
+			return lerpf(StealthTuning.LEAP_APPROACH_SCALE, 1.0, clampf(d / StealthTuning.LEAP_SLOW_FROM, 0.0, 1.0))
+	return 1.0
 
 
 func _snap_camera() -> void:
@@ -1097,24 +1205,34 @@ func _chase_view(snap: bool = false) -> Transform3D:
 	return Transform3D(Basis.IDENTITY, cam).looking_at(_cam_look, Vector3.UP)
 
 
-## The interchange's view: from over the shoulder at the brink, out across
-## the well; tilted up the west wall to the hook pad's column and the hoops
-## over it, or down over the end of the board into the drop, as the thumb
-## looks (or as the pick holds it).
+## The interchange's view, carried with her: behind and over her shoulder
+## out across the well while she hangs; swung up behind her hook arm onto the
+## anchor as the look goes up (the snap-hook's own aiming view); tipped over
+## into the drop along the glide's line as it goes down. The thumb's sideways
+## drag swings it round her.
 func _choice_view() -> Dictionary:
 	var sh := level.shaft
-	var k := _look
-	var at := sh._p3(0.0, 3.9, 29.5)
-	var look := sh._p3(0.0, -1.5, 8.0)
+	var p := player.world_pos()
+	var k := clampf(_look, -1.0, 1.0)
+	var at := p + Vector3(0.5, 2.4, 4.4)
+	var look := p + Vector3(0.0, -0.6, -10.0)
 	if k < 0.0:
 		var u := smoothstep(0.0, 1.0, -k)
-		at = at.lerp(sh._p3(2.6, 2.4, 27.5), u)
-		look = look.lerp(sh._p3(-15.0, 10.0, 9.0), u)
+		var target: Vector3 = sh.hook_anchor()["pos"]
+		var fl := Vector3(target.x - p.x, 0, target.z - p.z).normalized()
+		var side := fl.cross(Vector3.UP).normalized()
+		at = at.lerp(p - fl * 3.8 + side * 1.2 + Vector3.UP * 1.3, u)
+		look = look.lerp((p + Vector3.UP * 1.4).lerp(target, 0.6), u)
 	elif k > 0.0:
 		var d := smoothstep(0.0, 1.0, k)
-		at = at.lerp(sh._p3(1.2, 4.4, 24.8), d)
-		look = look.lerp(sh._p3(7.5, -14.0, 4.0), d)
-	return {"at": at, "look": look, "rate": 4.0}
+		var line := sh.glide_line(player.pos)
+		var f := Vector3(line.x, 0, line.y)
+		at = at.lerp(p - f * 4.5 + Vector3.UP * 3.6, d)
+		look = look.lerp(p + f * 5.0 + Vector3.DOWN * 4.3, d)
+	if absf(_yaw) > 0.001:
+		at = p + (at - p).rotated(Vector3.UP, -_yaw)
+		look = p + (look - p).rotated(Vector3.UP, -_yaw)
+	return {"at": at, "look": look, "rate": lerpf(3.0, 5.0, player.leap_progress())}
 
 
 ## Where the camera wants to be for a body that is not on its feet: behind
@@ -1407,7 +1525,8 @@ func _shaft_hud(state: Dictionary) -> void:
 	if level.shaft == null or not level.in_shaft(player.pos):
 		return
 	if choosing:
-		state["choice"] = {"pick": _pick, "look": _look}
+		state["choice"] = {"pick": _pick, "look": clampf(_look, -1.0, 1.0),
+			"ready": smoothstep(0.55, 1.0, player.leap_progress()) if player.mode == Infiltrator.Mode.LEAP else 1.0}
 		return
 	state["alt"] = "%+d M" % int(round(player.feet_y))
 	var hint := ["", ""]

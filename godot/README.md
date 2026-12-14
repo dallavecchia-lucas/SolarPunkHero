@@ -40,15 +40,28 @@ In the core shaft the same thumb flies and climbs. Up/down is read as a signed
 offset from wherever the thumb was when the mode began, so a thumb that was
 pulled down to creep is not read as a flare the instant the wings open.
 
-At the shaft's door you stop at **the interchange** and choose. Drag up and the
-view climbs the west wall to the hook anchors; drag down and it drops over the
-end of the wing board. Drag far enough either way and that way lights up; lift
-to take it. You can also tap the UP or DOWN panel. Nothing moves you off the
-ledge until you choose. From then on the two ways are separate places:
+Through the shaft's door is **the interchange**, the runner's crossing played
+in the shaft. The run winds down into slow motion over the last few metres of
+the ledge. At the railing she throws the runner's somersault out over the well,
+the world drops into bullet time, and she hangs there weightless and drifting
+while you look around:
+
+- **Drag up** and the view swings up the west wall onto the first hook anchor,
+  and her hook arm comes up.
+- **Drag down** and the view tips into the drop, and she leans into it.
+- **Drag sideways** to swing the view round her. It drifts back when you let go.
+
+The look follows the thumb on a spring, so it swings and settles like a body
+turning in the air. Drag far enough either way and that way lights up; lift to
+take it: the hook flies from the air to the anchor, or the wings snap open into
+the glide. You can also tap the UP or DOWN panel. Lift mid-somersault and the
+way is taken as she opens out. Lifting with nothing picked changes nothing:
+she stays hanging until you pick. (Walking round onto the spur or the board
+takes that way on foot.) From then on the two ways are separate places:
 
 | | Wings (DOWN, the descent) | Snap-hook (UP, the ascent) |
 |---|---|---|
-| **Enter** | Walk off the end of the board, or off any open edge on the way down: the wings open on their own. The catwalk's hatch is the exception: through it you drop folded, onto the guard below | Step onto a striped hook pad (a gold light stands on each). The hook locks onto the pad's one anchor |
+| **Enter** | Pick DOWN in the leap, or walk off any open edge on the way down: the wings open on their own. The catwalk's hatch is the exception: through it you drop folded, onto the guard below | Pick UP in the leap: the hook flies to the first anchor. After that, step onto a striped hook pad (a gold light stands on each). The hook locks onto the pad's one anchor |
 | **Drag left/right** | Bank. The wall and the core ease you onto the tangent rather than into them | — |
 | **Drag down** | Flare: slow, near-hover sink | Zipping: brake |
 | **Push up** | Tuck and dive, fast, between the grid's beams | Hanging: climb over the rail |
@@ -57,7 +70,7 @@ ledge until you choose. From then on the two ways are separate places:
 | **Quick tap** | A decoy fluttered down onto the deck below — or, inside a thermal, an **updraft** burst | On a pad: fire. Hanging: climb. Zipping: a **magnet lure** stuck to the far railing of the deck overhead, so whoever is up there walks away from your edge |
 
 A diamond marks where to go next, with its distance: the next hook pad, the
-console, the board's end, the fan breaker, the goal. It is pinned to the edge
+console, the fan breaker, the goal. It is pinned to the edge
 of the screen when it is out of view.
 
 ### The level
@@ -112,12 +125,19 @@ hall is wider than a swipe.
 `CoreShaft` builds the runner's shaft with a floor and a roof. It is a 52 m pipe,
 108 m tall, with the core running up its axis, crossed by bridges and ringed with
 storage balconies. The junction ledge where you come in is 50 m above the floor
-and 58 m under the roof glazing. It is **the interchange**, like the runner's
-intersection: you stop at its brink, the camera hangs out over the well, and
-you choose (see the table above). Plates on the brink's rail read
-`UP: HOOK` (the spur, to the left) and `DOWN: WINGS` (the board, to the right).
-A gold column of light rises off the spur's hook pad, and a green one falls
-off the end of the board.
+and 58 m under the roof glazing. It is **the interchange**, the runner's
+crossing: a slow-motion run-in, a somersault off the brink, and a weightless
+hold over the well while you choose (see above). Plates on the brink's rail
+read `UP: HOOK` (left) and `DOWN: WINGS` (right). A tall gold column of light
+stands through the anchor the hook flies to, and a green one falls off the end
+of the board along the glide's line.
+
+The leap reuses the runner's somersault: the same pose tables (launch, tuck,
+open), the same full turn about the hips with the same easing. It runs in
+real seconds (`LEAP_TIME`), so it lands crisply while the world slows around
+it. The run-in eases the world to `LEAP_APPROACH_SCALE` over the last
+`LEAP_SLOW_FROM` metres, the somersault takes it down to `BULLET_TIME`, and a
+pick brings it back to full speed over `LEAP_UNSLOW`.
 
 The two ways never cross. Only the descent's decks have edges you can step
 off, and only once you have chosen DOWN. The climb's decks are railed all
@@ -262,12 +282,17 @@ SCRIPT=senses OUT=/tmp/senses godot --path . --fixed-fps 30 res://tools/stealth_
   pass must read `sees=0.00`), the noise radius on each floor, a lure pulling the
   sentry off its post, and the gallery camera with and without an EMP.
 - `shaft` — stills from every level of the shaft, in every movement mode.
-- `interchange` — out of the door five times. Each time the body must stop at
-  the brink and stay there. Then: drag down and lift (the wings open off the
-  board), drag up and lift (the hook locks at the spur pad), tap the UP panel,
-  tap the DOWN panel, and lift without a pick (nothing happens).
+- `interchange` — out of the door seven times. Each time the run-in must slow
+  and the body must leap from the brink and hang at the apex in bullet time,
+  drifting but going nowhere. Then:
+  - drag down and lift: the wings open;
+  - drag up and lift: the hook flies to the W1 rail and she climbs onto W1;
+  - tap the UP panel, then tap the DOWN panel;
+  - lift without a pick: nothing happens;
+  - flick down, then up, and lift mid-somersault: the way is taken as she
+    opens out.
 - `descent` — the following checks in order:
-  1. Choose DOWN, then run off the board with the thumb up. It must glide.
+  1. Pick DOWN in the leap with the thumb up. It must glide.
      Measure level, dive and flare sink rates.
   2. Walk the catwalk to its hatch. The drop must home into the aerial
      takedown on the Sky-Watcher; then walk off her balcony's gap.
@@ -283,7 +308,7 @@ SCRIPT=senses OUT=/tmp/senses godot --path . --fixed-fps 30 res://tools/stealth_
   An untucked hang must be seen by the Overlook Sentry and a tucked one must
   not. A hard landing must bring the Bridge Sweeper over.
 - `ascent` — hands off but for the choice, a tap on each pad and the
-  pull-down. Choose UP, then the spur pad and the W1 rail, the lip under the
+  pull-down. Pick UP in the leap (the hook flies to the W1 rail), the lip under the
   sentry and the pull-down, the collar, the console, and the crown. Expect
   `goal=CORE CROWN`.
 - `routes` — the climb cannot become the descent. Steer hard at every edge of
@@ -302,7 +327,7 @@ SCRIPT=senses OUT=/tmp/senses godot --path . --fixed-fps 30 res://tools/stealth_
 | ✅ | **AI & lures** — three-tier guards and cameras, bouncing lures, micro-EMP, close shaves, Red Lockdown with blast doors and pursuers, checkpoints |
 | ✅ | **CQC bullet-time** — silent takedown (choke/drag, jog sweep), panic brawl (parry/strike/silence), body-anchored prompts, hit-stop, thud, punch |
 | ✅ | **The vertical shaft** (spec v1.1) — the pipe with tiered balconies, a laser grid and a vent fan. Glide, flare, dive, fold and land, with thermals. Snap-hook aim, zip, brake, hang, tuck and climb. Sky-Watcher and Overlook Sentry pitched cones, the aerial takedown and the pull-down, two exits |
-| ✅ | **The interchange** — stop at the shaft's door and choose UP or DOWN with the thumb, with the view hanging out over the well. The climb and the descent are kept apart. One anchor per pad, tap to fire. Every deck leads on, and a marker shows the next place to go |
+| ✅ | **The interchange** — the runner's crossing in the shaft: a slow-motion run-in, the somersault off the brink, a weightless bullet-time hold over the well, and a spring-loaded look up or down to pick. The hook flies from the air, or the wings open. The climb and the descent are kept apart. One anchor per pad, tap to fire. Every deck leads on, and a marker shows the next place to go |
 | ⬜ | Tuning on real phones (swipe thresholds and steering gain are desk-tuned) |
 | ⬜ | Bespoke CQC animations — fights are authored bone-delta poses over the clips |
 

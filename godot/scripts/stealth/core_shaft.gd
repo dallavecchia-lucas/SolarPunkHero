@@ -7,14 +7,16 @@ extends RefCounted
 ## balconies. Hall D's end door opens onto a junction ledge 50 m above the
 ## floor and 58 m under the roof glazing.
 ##
-## THE INTERCHANGE. The ledge is a place you stop at, like the runner's
-## intersection: the camera hovers out over the well while you choose, and
-## you choose with the thumb — drag up and the view climbs the west wall to
-## the hook anchors, drag down and it drops over the end of the wing board —
-## then lift to go. Until you lift, nothing moves you off the ledge. The two
-## ways are two different places from then on:
+## THE INTERCHANGE. The ledge is the runner's crossing: the run winds down
+## into slow motion as it nears the brink, and at the railing she throws the
+## runner's somersault out over the well and hangs there in bullet time,
+## weightless, while you look about with the thumb — drag up and the view
+## swings up the west wall onto the first hook anchor, drag down and it tips
+## into the drop — then lift to go: the hook flies from the air, or the wings
+## snap open. (Walking round onto the spur or the board takes that way on
+## foot.) The two ways are two different places from then on:
 ##
-##   DOWN · WINGS     run off the board's end with the wings open. Round the
+##   DOWN · WINGS     glide off with the wings open. Round the
 ##                    rim past a Sky-Watcher on her balcony (she looks UP
 ##                    across the pipe, and is blind behind and under her own
 ##                    deck) — or onto the catwalk over her back and through
@@ -61,7 +63,8 @@ const GRID_IN := 4.4
 const GRID_OUT := 25.7
 
 const SKY := 4                   ## the shaft's section index (after the four halls)
-const CHOICE := Vector2(127.0, -260.0)  ## the interchange: where you stand to choose (a 0, b 21)
+const BRINK_B := 18.0            ## the ledge's railing over the well
+const CHOICE := Vector2(127.0, -263.0)  ## the interchange: the ledge's flow runs you at the brink (a 0, b 18)
 
 var lvl: Level
 var decks: Array = []            ## {name, rect, y, edges: Vector4(a0, a1, b0, b1), variant, launch}
@@ -825,17 +828,19 @@ func _build_thermals(root: Node3D) -> void:
 	HallKit.commit(root, st, mat)
 
 
-## Light standing over the way on: a gold column rising off every hook pad
-## (tallest at the interchange's), and a green one falling off the end of the
-## wing board — up and down, readable from the door.
+## Light standing over the way on: a tall gold column through the anchor the
+## hook flies to from the interchange's leap, a short one off every hook pad,
+## and a green one falling off the end of the wing board, down the glide's
+## line — up and down, readable from the door and from the hold.
 func _build_beacons(root: Node3D) -> void:
 	var specs := []
+	var first: Vector3 = hook_anchor()["pos"]
+	specs.append([Vector2(first.x, first.z), first.y - 3.0, first.y + 12.0, 1.0, Color8(255, 200, 80)])
 	for i in pads.size():
 		var pad: Dictionary = pads[i]
 		var c: Vector2 = (pad["rect"] as Rect2).get_center()
 		var y: float = pad["y"]
-		specs.append([c, y + 0.05, y + (16.0 if i == 0 else 3.2), 1.0 if i == 0 else 0.7,
-			Color8(255, 200, 80)])
+		specs.append([c, y + 0.05, y + 3.2, 0.7, Color8(255, 200, 80)])
 	specs.append([_p(7.0, 8.6), 0.0, -22.0, 1.3, Color8(110, 255, 190)])
 	for spec in specs:
 		var mat := ShaderMaterial.new()
@@ -900,6 +905,18 @@ func unlock(group: String) -> void:
 func choose(way: String) -> void:
 	route = way
 	j0_flow["target"] = _p(-8.0, 20.0) if way == "up" else _p(7.0, 20.0)
+
+
+## The anchor the hook flies to from the leap: the first up the west wall,
+## the one the spur's pad points at.
+func hook_anchor() -> Dictionary:
+	return pads[0]["anchor"]
+
+
+## The wings' line out of the leap: down the east side of the core, the way
+## the board points.
+func glide_line(from: Vector2) -> Vector2:
+	return (_p(6.5, 3.0) - from).normalized()
 
 
 func zone_of(kind: String) -> Dictionary:

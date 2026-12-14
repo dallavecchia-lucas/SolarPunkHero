@@ -628,6 +628,9 @@ func put(at: Vector2, y: float, heading: Vector2, mode: int = Infiltrator.Mode.G
 	Engine.time_scale = 1.0
 	game._end_lockdown(true)
 	game.choosing = false
+	game._queued = 0
+	game._held = false
+	game._unslow_t = -1.0
 	place(at, heading)
 	var p: Infiltrator = game.player
 	p.feet_y = y
@@ -767,46 +770,82 @@ func _script_interchange() -> void:
 	quiet_guards()
 	lift()
 	await _wait(4)
-	for way in ["down", "up", "tap-up", "tap-down", "lift-neutral"]:
-		print("== out of the door, choosing ", way)
+	for way in ["down", "up", "tap-up", "tap-down", "lift-neutral", "flick-down", "flick-up"]:
+		print("== out of the door, ", way)
 		game._restart_at(CoreShaft.SKY)
 		game.screen = game.Screen.PLAY
 		p.running = true
-		var stopped := await until(func(): return game.choosing, 200)
-		print("  choosing=%s route='%s' at ab=(%.2f,%.2f)" % [str(stopped), sh.route,
-			p.pos.x - CoreShaft.CENTRE.x, p.pos.y - CoreShaft.CENTRE.y])
-		var at0 := p.pos
-		await _wait(45)
-		print("  still there after 1.5 s: moved %.2f m" % p.pos.distance_to(at0))
+		var slowest := [1.0]            # a lambda captures locals by value
+		var slowed := func():
+			slowest[0] = minf(slowest[0], Engine.time_scale)
+			return game.choosing
+		var leapt := await until(slowed, 260)
+		var rel := p.pos - CoreShaft.CENTRE
+		print("  leapt=%s route='%s' from ab=(%.2f,%.2f) y=%.2f  run-in slowed to %.2f" % [str(leapt),
+			sh.route, rel.x, rel.y, p.feet_y, slowest[0]])
 		if way == "down":
-			shot("i0_choose")
-		match way:
-			"down", "up":
-				press(Vector2(90, 200))
-				await _wait(2)
-				var v := 0.7 if way == "down" else -0.7
-				await glide(Vector2(90, 200 + v * StealthTuning.VERT_RANGE_PX), 8)
-				await _wait(30)
-				print("  pick=%d look=%.2f" % [game._pick, game._look])
-				shot("i1_look_" + way)
-				lift()
-			"tap-up":
-				await tap(Vector2(90, 55))
-			"tap-down":
-				await tap(Vector2(90, 280))
-			"lift-neutral":
-				press(Vector2(90, 200))
-				await _wait(12)
-				lift()
-		await _wait(8)
-		print("  after: choosing=%s route='%s'" % [str(game.choosing), sh.route])
+			record("i0_leap", 3)
+		if way.begins_with("flick"):
+			await _wait(10)
+			press(Vector2(90, 200))
+			await _wait(1)
+			await glide(Vector2(90, 200 + (0.8 if way == "flick-down" else -0.8) * StealthTuning.VERT_RANGE_PX), 4)
+			lift()
+			await _wait(6)                  # a lift is buffered a moment
+			print("  mid-somersault (t=%.2f): queued=%d ready=%s" % [p.leap_progress(), game._queued,
+				str(p.leap_ready())])
+		else:
+			await until(func(): return p.leap_ready(), 90)
+			stop()
+			var at0 := p.world_pos()
+			rel = p.pos - CoreShaft.CENTRE
+			print("  hanging at ab=(%.2f,%.2f) y=%.2f mode=%s time=%.2f" % [rel.x, rel.y, p.feet_y,
+				Infiltrator.Mode.keys()[p.mode], Engine.time_scale])
+			await _wait(45)
+			print("  1.5 s later: drifted %.2f m, choosing=%s time=%.2f" % [p.world_pos().distance_to(at0),
+				str(game.choosing), Engine.time_scale])
+			if way == "down":
+				shot("i1_hold")
+			match way:
+				"down", "up":
+					press(Vector2(90, 200))
+					await _wait(2)
+					var v := 0.7 if way == "down" else -0.7
+					await glide(Vector2(90, 200 + v * StealthTuning.VERT_RANGE_PX), 8)
+					await _wait(30)
+					print("  pick=%d look=%.2f" % [game._pick, game._look])
+					shot("i2_look_" + way)
+					lift()
+				"tap-up":
+					await tap(Vector2(90, 55))
+				"tap-down":
+					await tap(Vector2(90, 280))
+				"lift-neutral":
+					press(Vector2(90, 200))
+					await _wait(12)
+					lift()
+		await _wait(6)
+		print("  after: choosing=%s route='%s' mode=%s" % [str(game.choosing), sh.route,
+			Infiltrator.Mode.keys()[p.mode]])
 		if way == "lift-neutral":
 			continue
-		var done := func(): return p.mode == Infiltrator.Mode.AIM if sh.route == "up" else p.airborne()
-		await until(done, 300)
-		log_shaft("  then")
-		await _wait(12)
-		shot("i2_after_" + way)
+		await until(func(): return not game.choosing, 60)
+		if sh.route == "up":
+			await until(func(): return p.mode == Infiltrator.Mode.ZIP, 90)
+			await _wait(8)
+			log_shaft("  on the line")
+			if way == "up":
+				shot("i3_zip")
+			await until(func(): return p.mode == Infiltrator.Mode.GROUND, 240)
+			log_shaft("  then")
+			print("  deck=%s time=%.2f" % [sh.deck_at(p.pos, p.feet_y).get("name", "-"), Engine.time_scale])
+		else:
+			await until(func(): return p.mode == Infiltrator.Mode.GLIDE, 90)
+			await _wait(20)
+			log_shaft("  gliding")
+			print("  time=%.2f" % Engine.time_scale)
+			if way == "down":
+				shot("i3_glide")
 
 
 ## The descent, piece by piece: down at the interchange and off the board
@@ -955,12 +994,8 @@ func _script_ascent() -> void:
 	await glide(Vector2(90, 170), 6)
 	await _wait(4)
 	lift()
-	await until(func(): return p.mode == Infiltrator.Mode.AIM, 300, "walk", 30)
-	log_shaft("aiming")
-	print_aim()
-	shot("a_aim_spur")
-	await tap(Vector2(90, 250))
-	await until(func(): return p.mode == Infiltrator.Mode.ZIP, 30)
+	await until(func(): return p.mode == Infiltrator.Mode.ZIP, 150, "leap", 15)
+	log_shaft("the hook, from the air")
 	await _wait(10)
 	shot("a_zip")
 	await until(func(): return p.mode == Infiltrator.Mode.GROUND, 200, "zip", 15)

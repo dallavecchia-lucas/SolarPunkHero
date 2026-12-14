@@ -164,6 +164,15 @@ const PULL_RANGE := 2.6               ## a guard this close over your lip can be
 const PULL_HOLD := 0.35
 const SHAFT_LOCKDOWN := 10.0          ## no pursuit units can follow you in here
 const CHOICE_LOCK := 0.3              ## drag this far up or down at the interchange to pick
+const LEAP_TIME := 1.25               ## real seconds of somersault off the interchange's brink
+const LEAP_APEX_B := 15.6             ## ...out over the well to here (3.6 m past the take-off)
+const LEAP_RISE := 2.6                ## ...and this high
+const LEAP_AT := 1.3                  ## metres short of the brink's railing she takes off
+const LEAP_SLOW_FROM := 5.5           ## the run in starts winding down this far short of it
+const LEAP_APPROACH_SCALE := 0.55     ## ...to this speed at the take-off
+const LEAP_LOOK_SPRING := 26.0        ## the hold's look: how hard it is pulled after the thumb
+const LEAP_LOOK_DAMP := 7.5           ## ...and how hard that swing is stopped
+const LEAP_UNSLOW := 0.5              ## real seconds back up to full speed once a way is taken
 
 # ---- palette ----------------------------------------------------------------
 const COL_CALM := Color8(120, 220, 255)
