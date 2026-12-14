@@ -77,6 +77,13 @@ func _draw_hud() -> void:
 	var surf: Dictionary = data.get("surface", {})
 	if not surf.is_empty():
 		_text(surf["at"] + Vector2(0, 14), surf["label"], 7, surf["color"])
+	# the snap-hook's targets: a pip on each, brackets on the marked one
+	for m in data.get("aim", []):
+		var at: Vector2 = m["at"]
+		if m["sel"]:
+			_reticle(at, 1.0)
+		else:
+			_canvas.draw_arc(at, 3.5, 0, TAU, 12, Color(1, 1, 1, 0.55), 1.0)
 
 	# --- lockdown and damage: the border of the frame --------------------
 	if data.get("lockdown", false):
@@ -111,6 +118,19 @@ func _draw_hud() -> void:
 		if blink:
 			col.a = 0.55 + 0.45 * sin(_clock * 10.0)
 		_text(Vector2(cx, 26), chip[0], 8, col)
+	var alt: String = data.get("alt", "")
+	if alt != "":
+		_text(Vector2(w - 64, 30), alt, 7, Color(1, 1, 1, 0.7), HORIZONTAL_ALIGNMENT_RIGHT, 60)
+
+	# --- what the thumb does now: above the thumb's half of the screen -------
+	var hint: Dictionary = data.get("hint", {})
+	if not hint.is_empty():
+		var col: Color = hint["color"]
+		if hint["title"] != "":
+			_text(Vector2(cx, h * 0.6), hint["title"], 9, col)
+		var sub := col
+		sub.a *= 0.75
+		_text(Vector2(cx, h * 0.6 + 11), hint["sub"], 6, sub)
 
 	# --- CQC -------------------------------------------------------------------
 	var cqc: Dictionary = data.get("cqc", {})
@@ -145,6 +165,13 @@ func _draw_hud() -> void:
 			_canvas.draw_arc(at, 14.0, PI * 0.5 - creep * PI, PI * 0.5 + creep * PI, 20, col, 2.0)
 		if creep > 0.85:
 			_text(at + Vector2(0, -18), "CREEP", 7, Color8(150, 255, 140, 200))
+		# in the air and on the line: which way the thumb is pushing
+		var vert: float = thumb.get("vert", 0.0)
+		if absf(vert) > 0.05:
+			var col := Color8(120, 255, 200, 170)
+			var tip := at + Vector2(0, vert * 18.0)
+			_canvas.draw_line(at, tip, col, 2.0)
+			_canvas.draw_circle(tip, 2.0, col)
 
 	# --- full-screen states ---------------------------------------------------
 	var screen: String = data.get("screen", "")
@@ -155,7 +182,7 @@ func _draw_hud() -> void:
 			_text(Vector2(cx, h * 0.5 - 40), "PHASE 1  ·  REACH THE CORE", 7, Color(1, 1, 1, 0.7))
 			var lines := [["DRAG", "steer"], ["PULL DOWN", "creep: silent, low"],
 				["RELEASE", "vault / hop"], ["TAP", "lure + EMP"],
-				["GET BEHIND", "silent takedown"]]
+				["GET BEHIND", "silent takedown"], ["THE SHAFT", "wings down, hook up"]]
 			var ly := h * 0.5 - 20
 			for l in lines:
 				_text(Vector2(18, ly), l[0], 8, Color8(255, 210, 90), HORIZONTAL_ALIGNMENT_LEFT, 80)
@@ -171,8 +198,11 @@ func _draw_hud() -> void:
 			_canvas.draw_rect(Rect2(0, 0, w, h), Color(0, 0.05, 0.04, 0.72))
 			var stats: Dictionary = data.get("stats", {})
 			_text(Vector2(cx, h * 0.3), "CORE REACHED", 13, Color8(90, 255, 190))
-			_text(Vector2(cx, h * 0.3 + 16), stats.get("rating", ""), 10, Color8(255, 210, 90))
-			var sy := h * 0.3 + 40
+			var goal: String = stats.get("goal", "")
+			if goal != "":
+				_text(Vector2(cx, h * 0.3 + 11), "VIA THE " + goal, 7, Color(1, 1, 1, 0.75))
+			_text(Vector2(cx, h * 0.3 + 26), stats.get("rating", ""), 10, Color8(255, 210, 90))
+			var sy := h * 0.3 + 48
 			for row in stats.get("rows", []):
 				_text(Vector2(24, sy), row[0], 8, Color(1, 1, 1, 0.75), HORIZONTAL_ALIGNMENT_LEFT, 90)
 				_text(Vector2(w - 24 - 60, sy), row[1], 8, Color(1, 1, 1, 1), HORIZONTAL_ALIGNMENT_RIGHT, 60)

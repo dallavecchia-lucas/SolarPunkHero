@@ -15,6 +15,10 @@ extends Node
 ##   release          lifting after a hold. Buffered RELEASE_BUFFER seconds so
 ##                    re-gripping is not a vault; then `released` fires.
 ##
+## In the air and on the line the same drag down / push up is read as a signed
+## `vert` instead, measured from where the thumb was when the mode began: down
+## flares the wings or brakes the reel, up dives or climbs.
+##
 ## In CQC the same touch is read as swipes and taps on targets instead, from a
 ## short history of where the thumb has been.
 ##
@@ -33,9 +37,12 @@ var pos := Vector2.ZERO
 var creep := 0.0
 var combat := false             ## read swipes instead of steering
 var enabled := true
+var vert := 0.0                 ## -1 pushed up .. +1 pulled down, from _ref_y
+var edge_drift := true          ## a thumb parked at a screen edge keeps steering
 
 var _index := -1
 var _anchor_y := 0.0
+var _ref_y := 0.0
 var _down_at := 0.0
 var _down_pos := Vector2.ZERO
 var _travel := 0.0
@@ -66,6 +73,8 @@ func _press(index: int, at: Vector2) -> void:
 	down = true
 	pos = at
 	_anchor_y = at.y
+	_ref_y = at.y
+	vert = 0.0
 	_down_at = clock
 	_down_pos = at
 	_travel = 0.0
@@ -82,6 +91,7 @@ func _drag(at: Vector2, relative: Vector2) -> void:
 		_steer_px += relative.x
 		_anchor_y = minf(_anchor_y, at.y)
 		creep = clampf((at.y - _anchor_y) / StealthTuning.CREEP_RANGE_PX, 0.0, 1.0)
+		vert = clampf((at.y - _ref_y) / StealthTuning.VERT_RANGE_PX, -1.0, 1.0)
 	_history.append([clock, at])
 	_read_swipe()
 
@@ -91,6 +101,7 @@ func _lift(at: Vector2) -> void:
 	down = false
 	pos = at
 	creep = 0.0
+	vert = 0.0
 	var quick := clock - _down_at <= StealthTuning.TAP_MAX_TIME \
 		and _travel <= StealthTuning.TAP_MAX_MOVE_PX
 	_history.clear()
@@ -122,7 +133,7 @@ func _read_swipe() -> void:
 ## to the edge of the screen steering that way.
 func tick(real_dt: float) -> void:
 	clock += real_dt
-	if down and not combat:
+	if down and not combat and edge_drift:
 		var width := get_viewport().get_visible_rect().size.x
 		var drift := StealthTuning.EDGE_DRIFT / StealthTuning.STEER_M_PER_PX * real_dt
 		# only a thumb that travelled there: one that landed on the edge is not
@@ -144,12 +155,24 @@ func take_steer() -> float:
 	return s
 
 
+## Make wherever the thumb is now the neutral point for `vert` — called when
+## the body changes mode, so a thumb that was pulled down to creep up to a
+## ledge is not read as a flare the instant the wings open.
+func recentre() -> void:
+	_ref_y = pos.y
+	_anchor_y = pos.y
+	vert = 0.0
+	creep = 0.0
+
+
 func set_combat(on: bool) -> void:
 	combat = on
 	_release_at = -1.0
 	_steer_px = 0.0
 	_history = [[clock, pos]] if down else []
 	creep = 0.0
+	vert = 0.0
+	_ref_y = pos.y
 	# coming out of a fight with the thumb still down: that is where the
 	# stance is measured from now, not wherever it first landed
 	_anchor_y = pos.y
@@ -159,6 +182,7 @@ func reset() -> void:
 	_index = -1
 	down = false
 	creep = 0.0
+	vert = 0.0
 	_steer_px = 0.0
 	_release_at = -1.0
 	_history.clear()

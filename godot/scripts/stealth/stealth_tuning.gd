@@ -25,6 +25,9 @@ const SWIPE_MIN_PX := 22.0            ## how far a CQC swipe has to travel
 const SWIPE_WINDOW := 0.32            ## seconds of thumb history a swipe is read from
 const SWIPE_MATCH_DEG := 50.0         ## allowed error against the prompt direction
 const TAP_TARGET_PX := 46.0           ## generous: thumbs are fat and this is 15% slow-mo
+## In the air and on the line: how far up or down from the neutral point is a
+## full dive / flare, a full climb / brake.
+const VERT_RANGE_PX := 40.0
 
 # ---- locomotion -------------------------------------------------------------
 const JOG_SPEED := 5.6
@@ -125,6 +128,45 @@ const PURSUERS := 2
 const PURSUER_SPEED := 6.6
 const PURSUER_SPAWN_BACK := 17.0
 const DOOR_TIME := 1.1
+
+# ---- the shaft: wings -------------------------------------------------------
+## A glide is a slow, readable thing: about 5:1 in neutral, near-hover with
+## the wings flared, a steep fast stoop with them tucked. Banking is the
+## ground slider turned into a turn rate.
+const GLIDE_SPEED := 8.5
+const GLIDE_SINK := -1.6
+const FLARE_SPEED := 3.8
+const FLARE_SINK := -0.45
+const DIVE_SPEED := 12.0
+const DIVE_SINK := -8.5
+const GLIDE_TURN_PER_PX := 0.03       ## radians of bank per pixel of drag
+const GLIDE_TURN_RATE := 2.1          ## cap, rad/s
+const FOLD_GRAVITY := 24.0            ## wings folded: a stone
+const FOLD_MAX_FALL := 18.0
+const HANG_DROP_FALL := 6.5           ## off a hang the line pays out: a safe drop
+const HARD_LANDING := 13.0             ## landing faster than this is heard
+const LAND_CROUCH := 0.7              ## seconds of auto-crouch on touchdown
+const THERMAL_LIFT := 2.3             ## a hot column under the wings
+const UPDRAFT_BURST := 5.5            ## tapping inside one
+const UPDRAFT_TIME := 1.1
+const FAN_LIFT := 9.0                 ## the vent fan's blast: nothing gets past it
+const AERIAL_RETICLE := 5.0           ## a guard this close below shows the dive mark
+const AERIAL_REACH := 2.2             ## ...and a fold-drop this close starts the takedown
+const AERIAL_HOMING := 6.0            ## m/s a fold-drop is steered onto its mark
+
+# ---- the shaft: snap-hook ------------------------------------------------------
+const HOOK_RANGE := 22.0
+const HOOK_MIN_RISE := 1.5            ## only anchors above you: it is a climb
+const HOOK_SPEED := 11.0
+const AIM_STEP_PX := 24.0             ## drag this far to move the mark to the next anchor
+const HANG_REACH := 2.0               ## hands to feet, hanging
+const HANG_OUT := 0.5                 ## swung out from under a lip: in plain view
+const HANG_IN := 0.8                  ## pulled tight under it: under the slab
+const HANG_GRACE := 0.9               ## the swing carries you in before it settles out
+const MANTLE_TIME := 0.5
+const PULL_RANGE := 2.6               ## a guard this close over your lip can be yanked
+const PULL_HOLD := 0.35
+const SHAFT_LOCKDOWN := 10.0          ## no pursuit units can follow you in here
 
 # ---- palette ----------------------------------------------------------------
 const COL_CALM := Color8(120, 220, 255)

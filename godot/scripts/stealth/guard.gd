@@ -16,6 +16,11 @@ extends Node3D
 ##
 ## plus BRAWL (the CQC director owns it), DOWN (out cold, tucked away) and
 ## PURSUE (a lockdown pursuit unit: no cone, runs you down).
+##
+## In the shaft a guard stands on a deck (`floor`), never leaves it (`bounds`)
+## and may look across the pipe instead of along the floor (`pitch`): the
+## Sky-Watcher up at 50°, the Overlook Sentry down at 52°. Suspicious, either
+## turns the whole cone onto what it heard, wherever that is.
 
 enum State { UNAWARE, SUSPICIOUS, RADIO, BRAWL, DOWN, PURSUE }
 
@@ -92,9 +97,11 @@ var level: Level
 var spec: Dictionary
 var state: int = State.UNAWARE
 var pos := Vector2.ZERO
+var y := 0.0                     ## the deck it stands on
 var facing := Vector2(0, 1)
 var awareness := 0.0
 var interest := Vector2.ZERO     ## what it is looking at / walking to
+var interest_y := 0.0            ## ...and how high, for a pitched cone
 var investigating := false       ## walk to `interest`, rather than just look
 var radio_t := 0.0
 var suspicious_t := 0.0
@@ -116,6 +123,10 @@ var _moving := false
 var _run := false
 var _tuck_to := Vector2.ZERO
 var _tuck_from := Vector2.ZERO
+var _over := Vector2.ZERO        ## pulled over a railing this way
+var _fall_v := 0.0
+var _fall_floor := 0.0
+var _clip := Rect2()
 
 var cone: VisionCone
 var _model: Node3D
@@ -164,9 +175,27 @@ func _ready() -> void:
 	if not pursuer:
 		cone = VisionCone.new()
 		add_child(cone)
-		cone.setup(level, StealthTuning.GUARD_RANGE * StealthTuning.SUSPICIOUS_RANGE_MULT,
-			StealthTuning.GUARD_HALF_DEG)
+		cone.setup(level, _range() * StealthTuning.SUSPICIOUS_RANGE_MULT, _half(),
+			float(spec.get("pitch", 0.0)))
+		if spec.has("floor"):
+			var fy: float = spec["floor"]
+			var p := float(spec.get("pitch", 0.0))
+			if p == 0.0:
+				cone.y_band = Vector2(fy - 0.5, fy + 2.6)
+				cone.occ_band = Vector2(fy - 0.5, fy + 3.0)
+			else:
+				var reach := _range() * StealthTuning.SUSPICIOUS_RANGE_MULT
+				var far := fy + EYE + sin(deg_to_rad(p)) * reach
+				cone.occ_band = Vector2(minf(fy, far) - 2.0, maxf(fy + EYE, far) + 2.0)
 	reset()
+
+
+func _range() -> float:
+	return float(spec.get("range", StealthTuning.GUARD_RANGE))
+
+
+func _half() -> float:
+	return float(spec.get("half", StealthTuning.GUARD_HALF_DEG))
 
 
 ## The rifle rides the right hand as in the hall build; the stun baton is new,
@@ -216,6 +245,10 @@ func _attach_kit(skel: Skeleton3D) -> void:
 func reset() -> void:
 	state = State.UNAWARE if not pursuer else State.PURSUE
 	pos = spec.get("pos", Vector2.ZERO)
+	y = float(spec.get("floor", 0.0))
+	interest_y = y + 1.0
+	_over = Vector2.ZERO
+	_clip = Rect2()
 	_home = pos
 	facing = spec.get("facing", Vector2(0, 1))
 	if spec.has("route"):
@@ -245,11 +278,19 @@ func is_active() -> bool:
 
 
 func head() -> Vector3:
-	return Vector3(pos.x, EYE, pos.y)
+	return Vector3(pos.x, y + EYE, pos.y)
 
 
 func chest() -> Vector3:
-	return Vector3(pos.x, 1.25, pos.y)
+	return Vector3(pos.x, y + 1.25, pos.y)
+
+
+func feet() -> Vector3:
+	return Vector3(pos.x, y, pos.y)
+
+
+func pitched() -> bool:
+	return float(spec.get("pitch", 0.0)) != 0.0
 
 
 # ---- senses -----------------------------------------------------------------
@@ -266,9 +307,11 @@ func perceive(delta: float, player_head: Vector3) -> String:
 		awareness = minf(1.0, awareness + seen * mult * StealthTuning.AWARE_RATE * delta)
 		if state == State.UNAWARE and awareness >= StealthTuning.AWARE_SUSPECT:
 			_suspect(Vector2(player_head.x, player_head.z), false)
+			interest_y = player_head.y
 			event = "suspect"
 		elif state == State.SUSPICIOUS:
 			interest = Vector2(player_head.x, player_head.z)
+			interest_y = player_head.y
 			suspicious_t = StealthTuning.SUSPICIOUS_TIME
 		if before < 1.0 and awareness >= 1.0 and state != State.RADIO:
 			spot()
@@ -280,13 +323,14 @@ func perceive(delta: float, player_head: Vector3) -> String:
 
 
 ## A noise reached this guard. `kind` decides whether it walks over to look.
-func hear(at: Vector2, kind: String) -> bool:
+func hear(at: Vector2, kind: String, at_y: float = NAN) -> bool:
 	if not is_active() or state == State.RADIO:
 		return false
 	var walk := kind in ["lure", "thud", "laser"]
 	if state == State.UNAWARE:
 		_react_t = StealthTuning.HEAR_REACT
 	_suspect(at, walk)
+	interest_y = y + 1.0 if is_nan(at_y) else at_y
 	if kind == "step":
 		awareness = maxf(awareness, StealthTuning.AWARE_SUSPECT * 0.9)
 	return true
@@ -325,6 +369,15 @@ func knock_out(tuck_to: Vector2) -> void:
 	_overlay_from = {}
 
 
+## Yanked over the railing by someone hanging under it: over the edge, and
+## all the way down to whatever deck (or floor) is under that side.
+func pull_over(out: Vector2) -> void:
+	knock_out(pos + out * 1.3)
+	_over = out
+	_fall_v = 0.0
+	_fall_floor = level.floor_below(pos + out * 1.3, y - 0.5)
+
+
 # ---- behaviour ----------------------------------------------------------------
 ## One frame of AI. `player` is the player's deck position. Returns "radio" on
 ## the frame the radio call goes out.
@@ -351,7 +404,13 @@ func think(delta: float, player: Vector2) -> String:
 			down_t += delta
 			var k := clampf(down_t / 0.8, 0.0, 1.0)
 			lie_k = k
-			if down_t > 0.35:
+			if _over != Vector2.ZERO:
+				var t := clampf(down_t / 0.35, 0.0, 1.0)
+				pos = _tuck_from.lerp(_tuck_to, t)
+				if t >= 1.0 and y > _fall_floor:
+					_fall_v = minf(_fall_v + 22.0 * delta, 30.0)
+					y = maxf(_fall_floor, y - _fall_v * delta)
+			elif down_t > 0.35:
 				var t := clampf((down_t - 0.35) / 0.7, 0.0, 1.0)
 				pos = _tuck_from.lerp(_tuck_to, t * t * (3.0 - 2.0 * t))
 		_:
@@ -438,8 +497,20 @@ func _walk_to(target: Vector2, speed: float, delta: float, turn: float = 4.0) ->
 		return
 	_turn_to(to, delta, turn)
 	var step := to.normalized() * minf(speed * delta, to.length())
-	pos = level.collide(pos + step, RADIUS, 0.0, 1.8)
+	var next := level.collide(pos + step, RADIUS, y, 1.8)
+	if not _in_bounds(next):
+		return                       # the edge of its deck: it will not step off
+	pos = next
 	_moving = true
+
+
+func _in_bounds(p: Vector2) -> bool:
+	if not spec.has("bounds"):
+		return true
+	for r in spec["bounds"]:
+		if (r as Rect2).grow(-0.35).has_point(p):
+			return true
+	return false
 
 
 func _turn_to(dir: Vector2, delta: float, rate: float) -> void:
@@ -457,17 +528,17 @@ func face_now(dir: Vector2) -> void:
 
 func _sync() -> void:
 	var yaw := atan2(-facing.x, -facing.y)
-	global_transform = Transform3D(Basis(Vector3.UP, yaw), Vector3(pos.x, 0.0, pos.y))
+	global_transform = Transform3D(Basis(Vector3.UP, yaw), Vector3(pos.x, y, pos.y))
 
 
 func _aim_cone() -> void:
 	if cone == null:
 		return
 	if state == State.DOWN or state == State.BRAWL:
-		cone.aim(head(), facing, 1.0, 1.0, 0.0, StealthTuning.COL_CALM, 0.0)
+		cone.aim(head(), facing, 1.0, 1.0, y, StealthTuning.COL_CALM, 0.0)
 		return
-	var half := StealthTuning.GUARD_HALF_DEG
-	var reach := StealthTuning.GUARD_RANGE
+	var half := _half()
+	var reach := _range()
 	var tint := StealthTuning.COL_CALM
 	match state:
 		State.SUSPICIOUS:
@@ -480,7 +551,28 @@ func _aim_cone() -> void:
 	# are being seen
 	if state == State.UNAWARE and awareness > 0.0:
 		tint = tint.lerp(StealthTuning.COL_SUSPECT, clampf(awareness / StealthTuning.AWARE_SUSPECT, 0.0, 1.0))
-	cone.aim(head(), facing, half, reach, 0.0, tint, 1.0)
+	if pitched():
+		half = _half() if state == State.UNAWARE else _half() * 0.8
+		if state == State.UNAWARE:
+			cone.aim(head(), facing, half, reach, y, tint, 1.0)
+		else:
+			# looking straight at the disturbance, wherever in the pipe it is
+			var at := Vector3(interest.x, interest_y, interest.y)
+			var axis := at - head()
+			if axis.length() < 0.5:
+				axis = Vector3(facing.x, 0, facing.y)
+			cone.aim3(head(), axis, half, reach, tint, 1.0)
+		return
+	if spec.has("bounds"):
+		# on a deck the floor cone is clipped to the deck under the guard:
+		# past its edge there is only air
+		for r in spec["bounds"]:
+			if (r as Rect2).has_point(pos):
+				if r != _clip:
+					_clip = r
+					cone.set_limits(_clip, 0.08)
+				break
+	cone.aim(head(), facing, half, reach, y, tint, 1.0)
 
 
 # ---- animation ----------------------------------------------------------------

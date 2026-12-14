@@ -17,6 +17,13 @@ extends Node3D
 ## let everyone perceive and think, resolve gadgets, then decide whether a
 ## fight starts — so a fight always starts from a world that has just been
 ## brought up to date.
+##
+## The last hall opens onto the core shaft (CoreShaft): the same loop with two
+## more ways to move. Off a ledge with the thumb down the wings open; on a
+## hook pad the thumb aims the snap-hook. The body reports what it did as
+## events — took off, landed hard, caught the lip — and this node turns them
+## into noise, popups and camera moves. Two ways out: the intake at the foot
+## of the core, or the crown over the top of it.
 
 enum Screen { INTRO, PLAY, CAPTURED, COMPLETE }
 
@@ -61,11 +68,23 @@ var _swallow_tap := false
 var _reticle := {}
 var _ambient := Color8(96, 106, 128)
 var _hall := -1
+var goal_name := ""
+var _pull_t := 0.0
+var _unfold_touch := false       ## this touch opened the wings: its tap is not a lure
+var _line_mesh: ImmediateMesh
+var _fov := StealthTuning.CAM_FOV
+var start_at := 0                ## ?shaft (or -- --shaft): start at the shaft's ledge
 
 
 func _ready() -> void:
 	randomize()
+	var shaft := "--shaft" in OS.get_cmdline_user_args()
+	if OS.has_feature("web"):
+		var query = JavaScriptBridge.eval("window.location.search", true)
+		shaft = shaft or (query is String and "shaft" in query)
 	_build_world()
+	if shaft and level.shaft != null:
+		start_at = CoreShaft.SKY
 	_full_restart()
 
 
@@ -163,6 +182,21 @@ func _build_world() -> void:
 	cqc.event.connect(func(text: String, col: Color) -> void: hud.popup(text, col))
 	cqc.finished.connect(_on_cqc_finished)
 
+	# the snap-hook's line and aiming arcs
+	_line_mesh = ImmediateMesh.new()
+	var line := MeshInstance3D.new()
+	line.mesh = _line_mesh
+	var lm := StandardMaterial3D.new()
+	lm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	lm.vertex_color_use_as_albedo = true
+	lm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	lm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	line.material_override = lm
+	line.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	line.extra_cull_margin = 200.0
+	line.top_level = true
+	add_child(line)
+
 	sfx.loop("hum", true, -22.0)
 
 
@@ -171,12 +205,12 @@ func _full_restart() -> void:
 	stats = {"time": 0.0, "takedowns": 0, "brawls": 0, "shaves": 0, "lures": 0,
 		"noticed": 0, "lockdowns": 0, "captures": 0}
 	lure_charges = StealthTuning.LURE_MAX
-	checkpoint = 0
+	checkpoint = start_at
 	for g in guards:
 		g.reset()
 	for c in cams:
 		c.reset()
-	_restart_at(0)
+	_restart_at(start_at)
 	screen = Screen.INTRO
 	screen_t = 0.0
 
@@ -208,6 +242,10 @@ func _restart_at(index: int) -> void:
 	_palette(1.0)
 	armor = StealthTuning.ARMOR_MAX
 	lure_charges = maxi(lure_charges, 2)
+	goal_name = ""
+	_pull_t = 0.0
+	_unfold_touch = false
+	_line_mesh.clear_surfaces()
 	thumb.reset()
 	_snap_camera()
 	screen = Screen.PLAY
@@ -233,34 +271,88 @@ func _on_touched(_at: Vector2) -> void:
 			if not player.running:
 				player.running = true
 				_swallow_tap = true
+			elif not cqc.active and player.unfold():
+				# touch while dropping: the wings open again
+				_unfold_touch = true
 
 
+## A quick tap: a lure, thrown the way the body is moving. In the air it is a
+## decoy fluttered down onto whatever is below (or, inside a thermal, a burst
+## of lift instead); on the line it is a magnet stuck to the deck overhead.
 func _on_tap(_at: Vector2) -> void:
 	if _swallow_tap:
 		_swallow_tap = false
 		return
+	if _unfold_touch:
+		_unfold_touch = false
+		return
 	if screen != Screen.PLAY or cqc.active or not player.running:
+		return
+	if player.mode == Infiltrator.Mode.MANTLE or player.vaulting:
+		return
+	if player.mode == Infiltrator.Mode.GLIDE and level.shaft != null \
+			and level.shaft.thermal_at(player.pos, player.feet_y):
+		player.burst()
+		hud.popup("UPDRAFT", Color8(255, 170, 90))
+		sfx.play("whoosh", -4.0, 0.6)
 		return
 	if lure_charges <= 0:
 		hud.popup("NO LURES", Color(1, 1, 1, 0.6))
 		return
+	var l := Lure.new()
+	if player.airborne():
+		l.drop(level, player.world_pos() + Vector3.UP * 0.4, player.heading * player.speed * 0.7)
+	elif player.on_line():
+		var to: Variant = _stick_target()
+		if to == null:
+			return
+		l.stick(level, player.hand_point(), to)
+		hud.popup("MAGNET LURE", Color8(120, 230, 255))
+	else:
+		l.throw(level, player.pos, player.facing, player.feet_y + 1.1)
 	lure_charges -= 1
 	stats["lures"] += 1
-	var l := Lure.new()
-	l.throw(level, player.pos, player.facing, player.feet_y + 1.1)
 	add_child(l)
 	lures.append(l)
 	sfx.play("whoosh", -8.0, 1.4)
 
 
+## Where a magnetic lure sticks: the railing on the far side of the deck the
+## line goes to, so whoever is up there walks away from the edge you are
+## about to come over.
+func _stick_target() -> Variant:
+	var a: Dictionary = player.anchor
+	if a.is_empty():
+		return null
+	var d: Dictionary = a["deck"]
+	var r: Rect2 = d["rect"]
+	var edge: Vector2 = a["edge"]
+	var c := r.get_center()
+	var far := c + (c - edge)
+	far = Vector2(clampf(far.x, r.position.x + 0.3, r.end.x - 0.3),
+		clampf(far.y, r.position.y + 0.3, r.end.y - 0.3))
+	return Vector3(far.x, float(d["y"]) + 1.0, far.y)
+
+
+## A release: fold the wings, fire the hook, let go of the lip — or, on foot,
+## vault whatever is ahead.
 func _on_release() -> void:
 	if _swallow_tap:
 		_swallow_tap = false
 		return
+	_unfold_touch = false
 	if screen != Screen.PLAY or cqc.active:
 		return
-	if player.try_vault():
-		sfx.play("whoosh", -12.0, 1.1)
+	match player.mode:
+		Infiltrator.Mode.GLIDE:
+			player.fold()
+		Infiltrator.Mode.AIM:
+			player.fire()
+		Infiltrator.Mode.HANG:
+			player.drop()
+		Infiltrator.Mode.GROUND:
+			if player.try_vault():
+				sfx.play("whoosh", -12.0, 1.1)
 
 
 # ---- the frame ---------------------------------------------------------------------
@@ -306,11 +398,14 @@ func _play(delta: float) -> void:
 
 	# 1. move
 	var steer := thumb.take_steer()
+	thumb.edge_drift = not player.on_line()
 	if not cqc.active:
-		player.move(delta, steer, thumb.creep if thumb.down else 0.0)
+		player.move(delta, steer, thumb.creep if thumb.down else 0.0, thumb.vert, thumb.down)
 		var wire: Variant = player.laser_contact()
 		if wire != null and float(wire["cooldown"]) <= 0.0:
 			_trip(wire)
+	_player_events()
+	_check_zones()
 
 	# 2. noise
 	_make_noise(delta)
@@ -348,18 +443,31 @@ func _play(delta: float) -> void:
 	_reticle = {}
 	if not cqc.active and cqc.cooldown <= 0.0:
 		_check_cqc()
+		_check_aerial()
+		_check_hang(delta)
 	cqc.step(delta, real_dt)
 	player.animate(delta, real_dt)
+	_draw_hook()
 
 	# 6. lockdown, progress, the end
 	if lockdown:
 		lockdown_t += delta
-		var all_down := true
-		for p in pursuers:
-			if p.state != Guard.State.DOWN:
-				all_down = false
-		if all_down and lockdown_t > 2.0 and not cqc.active:
-			_end_lockdown(false)
+		if pursuers.is_empty() and level.in_shaft(player.pos):
+			# nobody comes down the pipe after you: it ends when the decks
+			# have stopped shouting into their radios
+			var calm := true
+			for g in guards:
+				if g.state == Guard.State.RADIO:
+					calm = false
+			if calm and lockdown_t > StealthTuning.SHAFT_LOCKDOWN and not cqc.active:
+				_end_lockdown(false)
+		else:
+			var all_down := true
+			for p in pursuers:
+				if p.state != Guard.State.DOWN:
+					all_down = false
+			if all_down and lockdown_t > 2.0 and not cqc.active:
+				_end_lockdown(false)
 	var s := level.section_at(player.pos)
 	if s > section and not lockdown:
 		section = s
@@ -368,8 +476,83 @@ func _play(delta: float) -> void:
 		sfx.play("chime", -10.0, 0.8)
 	if armor <= 0 and not cqc.active:
 		_capture()
-	elif level.goal.has_point(player.pos) and not lockdown:
-		_complete()
+	elif not lockdown and not cqc.active and player.mode == Infiltrator.Mode.GROUND:
+		var reached := level.at_goal(player.pos, player.feet_y)
+		if reached != "":
+			goal_name = reached
+			_complete()
+
+
+## What the body did this frame, as feedback: the thumb's neutral point moves
+## with every change of mode, and a hard landing is heard.
+func _player_events() -> void:
+	for e in player.events:
+		match e["type"]:
+			"takeoff":
+				thumb.recentre()
+				if player.mode == Infiltrator.Mode.GLIDE:
+					hud.popup("WINGS", Color8(120, 255, 200))
+				sfx.play("whoosh", -4.0, 0.7)
+			"fold":
+				sfx.play("whoosh", -9.0, 1.4)
+			"unfold":
+				thumb.recentre()
+				sfx.play("whoosh", -6.0, 0.8)
+			"blown":
+				hud.popup("FAN BLAST", StealthTuning.COL_SUSPECT)
+				sfx.play("whoosh", -2.0, 0.5)
+			"land":
+				thumb.recentre()
+				var impact: float = e["impact"]
+				if impact > StealthTuning.HARD_LANDING:
+					var r := clampf(impact * 0.6, 6.0, StealthTuning.THUD_NOISE)
+					_burst(player.world_pos(), r, "thud", StealthTuning.COL_SUSPECT)
+					hud.popup("HARD LANDING", StealthTuning.COL_SUSPECT)
+					sfx.play("thud", -2.0, 0.8)
+					shake = 0.45
+				else:
+					sfx.play("step_metal", -12.0, 0.8)
+			"aim":
+				thumb.recentre()
+				sfx.play("clank", -14.0, 1.6)
+			"fire":
+				sfx.play("zap", -8.0, 1.5)
+			"hang":
+				thumb.recentre()
+				sfx.play("clank", -10.0, 0.7)
+			"drop":
+				thumb.recentre()
+				sfx.play("whoosh", -12.0, 1.2)
+			"mantle", "mode":
+				thumb.recentre()
+	player.events.clear()
+
+
+## Standing on a breaker, a console or a crate in the shaft: use it.
+func _check_zones() -> void:
+	if level.shaft == null or player.mode != Infiltrator.Mode.GROUND or cqc.active:
+		return
+	var z := level.shaft.zone_at(player.pos, player.feet_y)
+	if z.is_empty():
+		return
+	level.shaft.use_zone(z)
+	var at: Vector3 = z["at"]
+	match z["kind"]:
+		"breaker":
+			level.shaft.cut_fan()
+			hud.popup("FAN BREAKER CUT", Color8(90, 255, 190))
+			sfx.play("door", -4.0, 0.7)
+			# the clunk carries: anyone close turns round to look
+			_burst(at, 6.0, "step", StealthTuning.COL_SUSPECT)
+		"console":
+			level.shaft.unlock("crown")
+			hud.popup("CROWN ANCHOR UNLOCKED", Color8(255, 210, 90))
+			sfx.play("chime", -6.0, 1.2)
+		"crate":
+			lure_charges = StealthTuning.LURE_MAX
+			regen_t = 0.0
+			hud.popup("LURES RESTOCKED", Color8(120, 230, 255))
+			sfx.play("clank", -8.0, 1.3)
 
 
 ## Turn a perception event into feedback.
@@ -397,6 +580,9 @@ func _make_noise(delta: float) -> void:
 	var r := base * mult * lerpf(0.25, 1.0, moving)
 	if player.vaulting:
 		r = 0.3
+	if player.mode != Infiltrator.Mode.GROUND:
+		# wings are silent; the reel whirrs; a hang is still
+		r = 1.4 if player.mode == Infiltrator.Mode.ZIP and not player.braking else 0.0
 	if not player.running or cqc.active:
 		r = 0.0
 	noise_r = lerpf(noise_r, r, clampf(real_dt * 10.0, 0.0, 1.0))
@@ -416,12 +602,12 @@ func _make_noise(delta: float) -> void:
 		for g in guards:
 			if not g.is_active():
 				continue
-			var d := g.pos.distance_to(player.pos)
+			var d := g.feet().distance_to(player.world_pos())
 			var reach := noise_r
 			if d < reach and Level.segment_blocked(player.head(), g.head(), g.cone.occluders):
 				reach *= 0.6        # muffled by whatever stands between
 			if d < reach and g.state == Guard.State.UNAWARE:
-				if g.hear(player.pos, "step"):
+				if g.hear(player.pos, "step", player.feet_y + 1.0):
 					hud.popup("HEARD YOU", StealthTuning.COL_SUSPECT)
 
 	var step_i := int(floor(player.step_phase))
@@ -437,12 +623,15 @@ func _make_noise(delta: float) -> void:
 				0.9 + randf() * 0.2)
 
 
-## A noise burst at a point: every active guard inside `radius` comes to look.
-func _burst(at: Vector2, radius: float, kind: String, color: Color) -> void:
+## A noise burst at a point (on the floor it came from): every active guard
+## inside `radius` comes to look — and on the decks of the shaft, looks up or
+## down at it.
+func _burst(at: Vector3, radius: float, kind: String, color: Color) -> void:
+	var flat := Vector2(at.x, at.z)
 	for g in guards:
-		if g.is_active() and g.pos.distance_to(at) <= radius:
-			g.hear(at, kind)
-	_spawn_ring(Vector3(at.x, level.floor_y(at) + 0.06, at.y), radius, color, 0.6)
+		if g.is_active() and g.feet().distance_to(at) <= radius:
+			g.hear(flat, kind, at.y + 0.8)
+	_spawn_ring(at + Vector3.UP * 0.06, radius, color, 0.6)
 
 
 func _trip(wire: Dictionary) -> void:
@@ -452,7 +641,8 @@ func _trip(wire: Dictionary) -> void:
 	var at := (a + b) * 0.5
 	at = Vector2(clampf(player.pos.x, minf(a.x, b.x), maxf(a.x, b.x)),
 		clampf(player.pos.y, minf(a.y, b.y), maxf(a.y, b.y)))
-	_burst(at, StealthTuning.LASER_NOISE, "laser", StealthTuning.COL_ALERT)
+	var y := player.feet_y if wire.get("kind", "") == "grid" else level.floor_y(at, player.feet_y)
+	_burst(Vector3(at.x, y, at.y), StealthTuning.LASER_NOISE, "laser", StealthTuning.COL_ALERT)
 	hud.popup("SENSOR TRIPPED", StealthTuning.COL_ALERT)
 	sfx.play("alarm", -6.0)
 	stats["noticed"] += 1
@@ -464,7 +654,8 @@ func _step_lures(delta: float) -> void:
 			var at: Vector2 = e["at"]
 			if e["type"] == "clank":
 				sfx.play("clank", -6.0, 0.9 + randf() * 0.2)
-				_burst(at, StealthTuning.LURE_NOISE, "lure", StealthTuning.COL_SUSPECT)
+				var y: float = e.get("y", level.floor_y(at, l.y))
+				_burst(Vector3(at.x, y, at.y), StealthTuning.LURE_NOISE, "lure", StealthTuning.COL_SUSPECT)
 			else:
 				for c in cams:
 					var e3 := c.eye()
@@ -534,15 +725,17 @@ func _shave(w: Object, cone: VisionCone, calm: bool, aware: float) -> void:
 
 # ---- fights ------------------------------------------------------------------------------
 func _check_cqc() -> void:
+	if player.mode != Infiltrator.Mode.GROUND:
+		return
 	if player.vaulting or player.knock_t > 0.0 or not player.running:
 		return
-	if player.feet_y > 0.6:
-		return                          # up on the gallery: nobody to reach
 	var best: Guard = null
 	var best_d := INF
 	for g in guards + pursuers:
 		if g.state == Guard.State.DOWN or g.state == Guard.State.BRAWL:
 			continue
+		if absf(g.y - player.feet_y) > 0.8:
+			continue                    # another deck, or the floor under a gallery
 		var d := player.pos.distance_to(g.pos)
 		if g.state == Guard.State.PURSUE:
 			if d < 1.15:
@@ -574,10 +767,77 @@ func _check_cqc() -> void:
 		cqc.start_takedown(best, player.creep < 0.4)
 
 
+## Over a guard in the air. Gliding, the brackets find them; with the wings
+## folded the drop is steered onto them, and the last couple of metres become
+## an aerial takedown — as long as they have not looked up and seen you.
+func _check_aerial() -> void:
+	if not player.airborne() or player.hang_drop or not player.running:
+		return
+	var best: Guard = null
+	var best_d := StealthTuning.AERIAL_RETICLE
+	for g in guards:
+		if g.state in [Guard.State.DOWN, Guard.State.BRAWL, Guard.State.RADIO]:
+			continue
+		var above := player.feet_y - g.y
+		if above < 0.6 or above > 16.0:
+			continue
+		var d := player.pos.distance_to(g.pos)
+		if d < best_d:
+			best = g
+			best_d = d
+	var folded := player.mode == Infiltrator.Mode.FALL
+	if best == null:
+		if folded:
+			player.home_to = null
+		return
+	var k := 1.0 - best_d / StealthTuning.AERIAL_RETICLE
+	_reticle = {"guard": best, "k": k if folded else k * 0.6}
+	if not folded:
+		return
+	player.home_to = best.pos
+	if player.feet_y - best.y <= 2.0 + StealthTuning.AERIAL_REACH and best_d < 1.4:
+		player.home_to = null
+		cqc.start_aerial(best)
+
+
+## Hanging under a lip with someone standing over it: pull down to tuck in
+## tight, hold it there a moment, and the pull-down starts. It has to be
+## asked for — arriving tucked by the swing is not enough.
+func _check_hang(delta: float) -> void:
+	if player.mode != Infiltrator.Mode.HANG or player.tight < 0.85 or player.anchor.is_empty() \
+			or not thumb.down or thumb.vert < 0.3:
+		_pull_t = 0.0
+		return
+	var a: Dictionary = player.anchor
+	var edge: Vector2 = a["edge"]
+	var deck_y: float = (a["deck"] as Dictionary)["y"]
+	var best: Guard = null
+	var best_d := StealthTuning.PULL_RANGE
+	for g in guards:
+		if g.state in [Guard.State.DOWN, Guard.State.BRAWL, Guard.State.RADIO]:
+			continue
+		if absf(g.y - deck_y) > 0.5:
+			continue
+		var d := g.pos.distance_to(edge)
+		if d < best_d:
+			best = g
+			best_d = d
+	if best == null:
+		_pull_t = 0.0
+		return
+	_pull_t += delta
+	_reticle = {"guard": best, "k": clampf(_pull_t / StealthTuning.PULL_HOLD, 0.0, 1.0)}
+	if _pull_t >= StealthTuning.PULL_HOLD:
+		_pull_t = 0.0
+		cqc.start_pulldown(best, a)
+
+
 func _on_cqc_finished(result: String, g: Guard) -> void:
 	match result:
 		"broke_free":
-			_burst(g.pos, 10.0, "thud", StealthTuning.COL_SUSPECT)
+			_burst(g.feet(), 10.0, "thud", StealthTuning.COL_SUSPECT)
+		"pull_failed":
+			pass                     # she is on the radio: the fight is up to you now
 		"takedown":
 			stats["takedowns"] += 1
 			if lure_charges < StealthTuning.LURE_MAX:
@@ -585,7 +845,7 @@ func _on_cqc_finished(result: String, g: Guard) -> void:
 				hud.popup("+1 LURE", Color8(120, 230, 255))
 		"brawl_won":
 			stats["brawls"] += 1
-			_burst(g.pos, StealthTuning.THUD_NOISE, "thud", StealthTuning.COL_SUSPECT)
+			_burst(g.feet(), StealthTuning.THUD_NOISE, "thud", StealthTuning.COL_SUSPECT)
 			hud.popup("LOUD — THEY HEARD THAT", StealthTuning.COL_SUSPECT)
 		"brawl_lost":
 			stats["brawls"] += 1
@@ -616,7 +876,13 @@ func _lockdown() -> void:
 	# the section's guards converge on where you were
 	for g in guards:
 		if g.is_active() and int(g.spec.get("section", 0)) == section:
-			g.hear(player.pos, "thud")
+			g.hear(player.pos, "thud", player.feet_y + 1.0)
+	if level.in_shaft(player.pos):
+		# nobody follows you into the pipe; instead every anchor in it is
+		# magnetised shut until the decks calm down
+		level.shaft.jammed = true
+		hud.popup("ANCHORS JAMMED", StealthTuning.COL_ALERT)
+		return
 	# pursuit units come in behind you
 	var prog := level.progress(player.pos)
 	for i in StealthTuning.PURSUERS:
@@ -633,6 +899,8 @@ func _end_lockdown(silent: bool) -> void:
 		return
 	lockdown = false
 	level.open_doors()
+	if level.shaft != null:
+		level.shaft.jammed = false
 	sfx.loop("alarm", false)
 	for g in guards:
 		g.stand_down()
@@ -691,10 +959,25 @@ func _snap_camera() -> void:
 
 ## Elevated chase: steep, well behind, aiming ahead of the runner so the floor
 ## in front — where every threat is painted — fills the frame above the thumb.
+## Off its feet in the shaft the body asks for its own view (_air_view).
 func _chase_view(snap: bool = false) -> Transform3D:
 	var p := player.world_pos()
 	if not snap:
 		_cam_fwd = _cam_fwd.slerp(player.heading, clampf(real_dt * 2.6, 0.0, 1.0)).normalized()
+	var air := _air_view()
+	if not air.is_empty():
+		var at: Vector3 = level.cam_clamp(air["at"], player.pos)
+		var rate: float = air["rate"]
+		if snap:
+			_cam_pos = at
+			_cam_look = air["look"]
+		else:
+			_cam_pos = _cam_pos.lerp(at, clampf(real_dt * rate, 0.0, 1.0))
+			_cam_look = _cam_look.lerp(air["look"], clampf(real_dt * rate * 1.4, 0.0, 1.0))
+		var from := player.head() + Vector3.UP * 0.3
+		var tb := level.camera_block(from, _cam_pos)
+		var lens := from.lerp(_cam_pos, maxf(tb - 0.04, 0.15)) if tb < 1.0 else _cam_pos
+		return Transform3D(Basis.IDENTITY, lens).looking_at(_cam_look, Vector3.UP)
 	# creeping up to a blind corner swings the view round it
 	var peek: Variant = level.peek_at(player.pos)
 	var want_peek := 0.0
@@ -715,7 +998,8 @@ func _chase_view(snap: bool = false) -> Transform3D:
 		+ Vector3.UP * sin(pitch) * StealthTuning.CAM_DIST
 	want = level.cam_clamp(want, player.pos)
 	# and under the second gallery, whatever the runner is standing on
-	want.y = minf(want.y, HallKit.DECK_YS[1] - 0.9)
+	if not level.in_shaft(player.pos):
+		want.y = minf(want.y, HallKit.DECK_YS[1] - 0.9)
 	if snap:
 		_cam_pos = want
 		_cam_look = look
@@ -730,6 +1014,107 @@ func _chase_view(snap: bool = false) -> Transform3D:
 	return Transform3D(Basis.IDENTITY, cam).looking_at(_cam_look, Vector3.UP)
 
 
+## Where the camera wants to be for a body that is not on its feet: behind
+## and above a glider looking down its line of flight; over a fall looking
+## at the landing; low behind an aim looking up the hook; behind the reel
+## along the line; and out in the shaft looking back at a hang. Empty on foot.
+func _air_view() -> Dictionary:
+	var p := player.world_pos()
+	var f := Vector3(player.heading.x, 0, player.heading.y)
+	match player.mode:
+		Infiltrator.Mode.GLIDE:
+			var at := p - f * 6.5 + Vector3.UP * (3.0 + 1.5 * player.dive)
+			var look := p + f * 5.0 + Vector3.DOWN * (1.8 + 2.5 * player.dive)
+			return {"at": at, "look": look, "rate": 3.2}
+		Infiltrator.Mode.FALL:
+			var at := p - f * 5.0 + Vector3.UP * 6.0
+			var look := p + f * 1.5 + Vector3.DOWN * 6.0
+			return {"at": at, "look": look, "rate": 3.6}
+		Infiltrator.Mode.AIM:
+			var fl := Vector3(player.facing.x, 0, player.facing.y)
+			var side := fl.cross(Vector3.UP).normalized()
+			var target := p + fl * 4.0 + Vector3.UP * 6.0
+			if not player.anchor.is_empty():
+				target = player.anchor["pos"]
+			var at := p - fl * 3.8 + side * 1.2 + Vector3.UP * 1.3
+			var look := (p + Vector3.UP * 1.4).lerp(target, 0.6)
+			return {"at": at, "look": look, "rate": 4.0}
+		Infiltrator.Mode.ZIP:
+			var target: Vector3 = player.anchor["pos"]
+			var hand := player.hand_point()
+			var dir := (target - hand).normalized()
+			var side := dir.cross(Vector3.UP).normalized()
+			if side.length() < 0.1:
+				side = Vector3(f.z, 0, -f.x)
+			var at := hand - dir * 4.2 + side * 1.3 + Vector3.DOWN * 0.4
+			return {"at": at, "look": target, "rate": 5.0}
+		Infiltrator.Mode.HANG, Infiltrator.Mode.MANTLE:
+			if player.anchor.is_empty():
+				return {}
+			var hand: Vector3 = player.anchor["pos"]
+			var out: Vector2 = player.anchor["out"]
+			var o := Vector3(out.x, 0, out.y)
+			var side := o.cross(Vector3.UP).normalized()
+			var at := hand + o * 5.0 + side * 1.8 + Vector3.DOWN * 1.2
+			var look := hand + Vector3.UP * 0.3 - o * 0.6
+			return {"at": at, "look": look, "rate": 3.6}
+	return {}
+
+
+## The snap-hook made visible: while aiming, an arc to every anchor in reach,
+## the marked one bright; on the line, the line itself.
+func _draw_hook() -> void:
+	_line_mesh.clear_surfaces()
+	if not player.on_line() or player.anchor.is_empty():
+		return
+	var cam := camera.global_position
+	_line_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	if player.mode == Infiltrator.Mode.AIM:
+		var from := player.world_pos() + Vector3.UP * 1.35
+		for c in player.aim_list:
+			var a: Dictionary = c["anchor"]
+			var at: Vector3 = a["pos"]
+			var sel := is_same(a, player.anchor)
+			var mid := (from + at) * 0.5 + Vector3.UP * from.distance_to(at) * 0.12
+			var pts := Cqc._bezier(from, mid, at, 16)
+			if sel:
+				_ribbon(pts, cam, 0.06, StealthTuning.COL_PROMPT, 0.95, fmod(thumb.clock * 1.4, 1.0))
+			else:
+				_ribbon(pts, cam, 0.025, Color(1, 1, 1), 0.3, -1.0)
+	else:
+		var pts := PackedVector3Array([player.hand_point(), player.anchor["pos"]])
+		_ribbon(pts, cam, 0.03, Color8(230, 240, 255), 0.85, -1.0)
+	_line_mesh.surface_end()
+
+
+## A camera-facing strip along `pts`, with a travelling glint at `u` (< 0: none).
+func _ribbon(pts: PackedVector3Array, cam: Vector3, width: float, col: Color, alpha: float,
+		u: float) -> void:
+	var n := pts.size()
+	var sides: Array = []
+	for i in n:
+		var t := (pts[mini(i + 1, n - 1)] - pts[maxi(i - 1, 0)]).normalized()
+		var v := (cam - pts[i]).normalized()
+		sides.append(t.cross(v).normalized() * width * 0.5)
+	for i in n - 1:
+		var c0 := _glint(col, alpha, float(i) / (n - 1), u)
+		var c1 := _glint(col, alpha, float(i + 1) / (n - 1), u)
+		var a0: Vector3 = pts[i] - sides[i]
+		var b0: Vector3 = pts[i] + sides[i]
+		var a1: Vector3 = pts[i + 1] - sides[i + 1]
+		var b1: Vector3 = pts[i + 1] + sides[i + 1]
+		for v in [[a0, c0], [b0, c0], [b1, c1], [a0, c0], [b1, c1], [a1, c1]]:
+			_line_mesh.surface_set_color(v[1])
+			_line_mesh.surface_add_vertex(v[0])
+
+
+func _glint(col: Color, alpha: float, at: float, u: float) -> Color:
+	var g := 0.0 if u < 0.0 else clampf(1.0 - absf(at - u) / 0.15, 0.0, 1.0)
+	var c := col.lerp(Color.WHITE, g * 0.8)
+	c.a = alpha * (0.6 + 0.4 * g)
+	return c
+
+
 func _update_camera(_delta: float) -> void:
 	var t := _chase_view()
 	var k := cqc.ots * cqc.ots * (3.0 - 2.0 * cqc.ots)
@@ -740,7 +1125,9 @@ func _update_camera(_delta: float) -> void:
 	if s > 0.0:
 		t.origin += Vector3(randf_range(-s, s), randf_range(-s, s), randf_range(-s, s))
 	camera.global_transform = t
-	camera.fov = lerpf(StealthTuning.CAM_FOV, StealthTuning.OTS_FOV, k) - cqc.punch * 4.0
+	var base_fov := StealthTuning.CAM_FOV + (6.0 if player.airborne() else 0.0)
+	_fov = lerpf(_fov, base_fov, clampf(real_dt * 3.0, 0.0, 1.0))
+	camera.fov = lerpf(_fov, StealthTuning.OTS_FOV, k) - cqc.punch * 4.0
 
 	_palette(clampf(real_dt * 1.5, 0.0, 1.0))
 
@@ -752,11 +1139,22 @@ func _palette(k: float) -> void:
 	var i := level.hall_at(player.pos)
 	if i >= 0:
 		_hall = i
-	if _hall < 0:
+	var dark: Color
+	var strip: Color
+	var fog_end := StealthTuning.FOG_END
+	if i < 0 and level.in_shaft(player.pos):
+		# the pipe: furnace orange down at the fan, sky blue up at the crown
+		var hk := clampf((player.feet_y - CoreShaft.BOTTOM) / (CoreShaft.ROOF - CoreShaft.BOTTOM), 0.0, 1.0)
+		dark = Color8(20, 10, 7).lerp(Color8(7, 11, 20), hk)
+		strip = Color8(255, 120, 60).lerp(Color8(120, 205, 255), smoothstep(0.25, 0.75, hk))
+		fog_end = 130.0
+	elif _hall >= 0:
+		var v: Dictionary = Tuning.VARIANTS[int(level.halls[_hall]["variant"])]
+		dark = v["dark"]
+		strip = v["strip"]
+	else:
 		return
-	var v: Dictionary = Tuning.VARIANTS[int(level.halls[_hall]["variant"])]
-	var dark: Color = v["dark"]
-	var strip: Color = v["strip"]
+	env.fog_depth_end = lerpf(env.fog_depth_end, fog_end, maxf(k, clampf(real_dt, 0.0, 1.0)))
 	var fog := dark.lerp(strip, 0.18)
 	var amb := Color8(96, 106, 128).lerp(strip, 0.3)
 	_ambient = _ambient.lerp(amb, k)
@@ -773,7 +1171,7 @@ func _palette(k: float) -> void:
 func _update_hud() -> void:
 	var state := {
 		"section": level.sections[section]["name"],
-		"progress": level.progress(player.pos).x / level.total_length(),
+		"progress": _progress(),
 		"lures": lure_charges,
 		"regen": regen_t / StealthTuning.LURE_REGEN,
 		"armor": armor,
@@ -786,7 +1184,7 @@ func _update_hud() -> void:
 			state["screen"] = "captured"
 		Screen.COMPLETE:
 			state["screen"] = "complete"
-			state["stats"] = {"rating": _rating(), "rows": [
+			state["stats"] = {"rating": _rating(), "goal": goal_name, "rows": [
 				["TIME", "%d:%02d" % [int(stats["time"]) / 60, int(stats["time"]) % 60]],
 				["TAKEDOWNS", str(stats["takedowns"])],
 				["BRAWLS", str(stats["brawls"])],
@@ -821,7 +1219,7 @@ func _update_hud() -> void:
 	# heads up: what each nearby watcher is thinking
 	var markers: Array = []
 	for g in guards + pursuers:
-		if g.state == Guard.State.DOWN or g.pos.distance_to(player.pos) > 32.0:
+		if g.state == Guard.State.DOWN or g.feet().distance_to(player.world_pos()) > 32.0:
 			continue
 		var m := {}
 		match g.state:
@@ -839,7 +1237,7 @@ func _update_hud() -> void:
 					m = {"glyph": "?", "color": c}
 		if m.is_empty():
 			continue
-		var top := Vector3(g.pos.x, 2.4, g.pos.y)
+		var top := Vector3(g.pos.x, g.y + 2.4, g.pos.y)
 		m["at"] = camera.unproject_position(top)
 		m["front"] = not camera.is_position_behind(top)
 		markers.append(m)
@@ -879,5 +1277,78 @@ func _update_hud() -> void:
 	if cqc.active:
 		state["cqc"] = {"label": cqc.label(), "anchor": cqc.anchor_screen(), "left": cqc.remaining()}
 	elif thumb.down and screen == Screen.PLAY:
-		state["thumb"] = {"pos": thumb.pos, "creep": thumb.creep}
+		state["thumb"] = {"pos": thumb.pos, "creep": thumb.creep if player.mode == Infiltrator.Mode.GROUND else 0.0,
+			"vert": thumb.vert if player.mode != Infiltrator.Mode.GROUND else 0.0}
+
+	if screen == Screen.PLAY and not cqc.active:
+		_shaft_hud(state)
 	hud.push(state, real_dt)
+
+
+## How far along: the halls, then the shaft by height — down to the intake
+## or up to the crown, whichever way you went.
+func _progress() -> float:
+	var span := 50.0
+	var total := level.total_length() + span
+	if level.in_shaft(player.pos):
+		var k := clampf(-player.feet_y / -CoreShaft.BOTTOM, 0.0, 1.0) if player.feet_y < 0.0 \
+			else clampf(player.feet_y / 43.0, 0.0, 1.0)
+		return (level.total_length() + k * span) / total
+	return level.progress(player.pos).x / total
+
+
+## The shaft's read-outs: what the thumb does in this mode, the hook's
+## targets, the height.
+func _shaft_hud(state: Dictionary) -> void:
+	if level.shaft == null or not level.in_shaft(player.pos):
+		return
+	state["alt"] = "%+d M" % int(round(player.feet_y))
+	var hint := ["", ""]
+	var col := Color8(120, 255, 200)
+	match player.mode:
+		Infiltrator.Mode.GLIDE:
+			hint = ["GLIDE", "DRAG UP: DIVE  DOWN: FLARE  LIFT: FOLD"]
+			if player.dive > 0.5:
+				hint[0] = "DIVE"
+			elif player.flare > 0.5:
+				hint[0] = "FLARE"
+			if level.shaft.thermal_at(player.pos, player.feet_y):
+				hint[1] = "THERMAL  -  TAP: UPDRAFT"
+			elif level.shaft.fan_blocks(player.pos, player.feet_y):
+				hint = ["FAN BLAST", "CUT THE BREAKER TO GET PAST"]
+				col = StealthTuning.COL_SUSPECT
+		Infiltrator.Mode.FALL:
+			hint = ["LINE OUT", "TOUCH: WINGS"] if player.hang_drop else ["WINGS FOLDED", "TOUCH: OPEN THEM"]
+			col = Color(1, 1, 1, 0.85)
+		Infiltrator.Mode.AIM:
+			hint = ["SNAP-HOOK", "DRAG: TARGET  LIFT: FIRE  TAP: MAGNET"]
+			col = Color8(255, 210, 90)
+		Infiltrator.Mode.ZIP:
+			hint = ["BRAKE" if player.braking else "ZIP", "PULL DOWN: BRAKE"]
+			col = Color8(255, 210, 90)
+		Infiltrator.Mode.HANG:
+			if player.tight > 0.85:
+				hint = ["HIDDEN UNDER THE LIP", "PUSH UP: CLIMB  LIFT: DROP"]
+				col = Color8(150, 255, 140)
+			else:
+				hint = ["HANGING", "PULL DOWN: TUCK IN  PUSH UP: CLIMB"]
+				col = Color8(255, 210, 90)
+		Infiltrator.Mode.GROUND:
+			var d := level.shaft.deck_at(player.pos, player.feet_y)
+			if not d.is_empty() and d["name"] == "J0":
+				hint = ["", "< SNAP-HOOK      WINGS >"]
+				col = Color(1, 1, 1, 0.8)
+			elif level.shaft.fan["on"] and player.feet_y < -30.0 and player.feet_y > -40.0:
+				hint = ["", "THE FAN BREAKER IS ON THIS LEVEL"]
+				col = Color(1, 1, 1, 0.7)
+	if hint[0] != "" or hint[1] != "":
+		state["hint"] = {"title": hint[0], "sub": hint[1], "color": col}
+	if player.mode == Infiltrator.Mode.AIM:
+		var marks: Array = []
+		for c in player.aim_list:
+			var a: Dictionary = c["anchor"]
+			var at: Vector3 = a["pos"]
+			if camera.is_position_behind(at):
+				continue
+			marks.append({"at": camera.unproject_position(at), "sel": is_same(a, player.anchor)})
+		state["aim"] = marks

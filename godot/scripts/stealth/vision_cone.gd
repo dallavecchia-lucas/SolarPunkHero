@@ -2,6 +2,12 @@ class_name VisionCone
 extends MeshInstance3D
 ## A floor-projected cone of sight, and the test that goes with it.
 ##
+## In the shaft a balcony guard looks UP or DOWN across the pipe, not along a
+## floor, so `pitch` turns the same node into a volume of light in the air —
+## the runner's vision_cone shader on a cone mesh — and `sees()` into the
+## same test in 3D: inside the angle, inside the range, and no box between
+## (a balcony's own slab is what blinds it to the deck's underside).
+##
 ## The mesh is only a flat fan big enough to hold the widest, longest sector
 ## the owner will ever ask for; `stealth_cone.gdshader` decides per pixel what
 ## is lit, hatched or in shadow. `sees()` asks the same question for the
@@ -19,14 +25,22 @@ var occluders: Array = []
 ## is only air, and what cannot be drawn cannot be tested either.
 var clip := Rect2()
 var near := 0.08                 ## a camera cannot see straight down its own pole
+var pitch_deg := 0.0             ## non-zero: a 3D cone across the shaft
+var dir3 := Vector3.FORWARD      ## its axis, when pitched
+var y_band := Vector2(-INF, INF) ## heads outside this height range are not on this floor
+var occ_band := Vector2(-INF, INF)
 
 var _mat: ShaderMaterial
 var _occ_at := Vector2(INF, INF)
 var _occ_age := 99.0
 
 
-func setup(lvl: Level, max_reach: float, max_half_deg: float) -> void:
+func setup(lvl: Level, max_reach: float, max_half_deg: float, pitch: float = 0.0) -> void:
 	level = lvl
+	pitch_deg = pitch
+	if pitch != 0.0:
+		_setup_volume(max_reach)
+		return
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var segs := 28
@@ -51,9 +65,30 @@ func setup(lvl: Level, max_reach: float, max_half_deg: float) -> void:
 	set_limits(Rect2(), 0.08)
 
 
+## A unit cone, apex up, scaled and aimed every frame by aim3().
+func _setup_volume(max_reach: float) -> void:
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.0
+	cm.bottom_radius = 1.0
+	cm.height = 1.0
+	cm.radial_segments = 20
+	cm.rings = 3
+	cm.cap_top = false
+	cm.cap_bottom = false
+	mesh = cm
+	_mat = ShaderMaterial.new()
+	_mat.shader = load("res://shaders/vision_cone.gdshader")
+	material_override = _mat
+	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	extra_cull_margin = max_reach
+	top_level = true
+
+
 func set_limits(clip_rect: Rect2, near_radius: float) -> void:
 	clip = clip_rect
 	near = near_radius
+	if pitch_deg != 0.0:
+		return
 	var c := Vector4(-1e5, -1e5, 1e5, 1e5)
 	if clip.has_area():
 		c = Vector4(clip.position.x, clip.position.y, clip.end.x, clip.end.y)
@@ -74,6 +109,10 @@ func aim(at_eye: Vector3, dir: Vector2, half: float, length: float, on_floor: fl
 	var e2 := Vector2(eye.x, eye.z)
 	if e2.distance_to(_occ_at) > 0.6 or _occ_age > 0.75:
 		refresh_occluders()
+	if pitch_deg != 0.0:
+		var p := deg_to_rad(pitch_deg)
+		aim3(at_eye, Vector3(facing.x * cos(p), sin(p), facing.y * cos(p)), half, length, tint, strength)
+		return
 
 	global_transform = Transform3D(Basis(Vector3.UP, atan2(-facing.x, -facing.y)),
 		Vector3(eye.x, floor_y + 0.035, eye.z))
@@ -88,11 +127,34 @@ func aim(at_eye: Vector3, dir: Vector2, half: float, length: float, on_floor: fl
 	visible = strength > 0.001
 
 
+## Point a pitched cone along `axis` (any direction: a suspicious watcher looks
+## straight at what it heard). Scales the unit cone to the reach and angle.
+func aim3(at_eye: Vector3, axis: Vector3, half: float, length: float, tint: Color,
+		strength: float) -> void:
+	eye = at_eye
+	dir3 = axis.normalized()
+	facing = Vector2(dir3.x, dir3.z).normalized() if Vector2(dir3.x, dir3.z).length() > 0.01 else facing
+	half_deg = half
+	reach = length
+	var up := Vector3.UP if absf(dir3.y) < 0.95 else Vector3.FORWARD
+	var radius := length * tan(deg_to_rad(half))
+	var b := Basis.looking_at(dir3, up) * Basis(Vector3.RIGHT, PI * 0.5) \
+		* Basis.from_scale(Vector3(radius, length, radius))
+	global_transform = Transform3D(b, eye + dir3 * length * 0.5)
+	_mat.set_shader_parameter("calm_color", tint)
+	_mat.set_shader_parameter("alert_color", tint)
+	_mat.set_shader_parameter("alert", 0.0 if tint.b > 0.5 else 1.0)
+	_mat.set_shader_parameter("fade", 0.34 * strength)
+	visible = strength > 0.001
+
+
 func refresh_occluders() -> void:
 	var e2 := Vector2(eye.x, eye.z)
 	_occ_at = e2
 	_occ_age = 0.0
-	occluders = level.occluders_near(e2, reach + 1.0)
+	occluders = level.occluders_near(e2, reach + 1.0, occ_band)
+	if pitch_deg != 0.0:
+		return
 	var xz := PackedVector4Array()
 	var ys := PackedVector2Array()
 	xz.resize(StealthTuning.MAX_OCCLUDERS)
@@ -112,6 +174,10 @@ func refresh_occluders() -> void:
 ## otherwise a rate factor — faster at the centre and close in.
 func sees(head: Vector3) -> float:
 	if not visible:
+		return 0.0
+	if pitch_deg != 0.0:
+		return _sees3(head, 0.0)
+	if head.y < y_band.x or head.y > y_band.y:
 		return 0.0
 	var to := Vector2(head.x - eye.x, head.z - eye.z)
 	var d := to.length()
@@ -137,6 +203,10 @@ func would_see_standing(p: Vector2, feet_y: float, angle_slack_deg: float = 0.0)
 	if not visible:
 		return false
 	var head := Vector3(p.x, feet_y + StealthTuning.STAND_HEAD, p.y)
+	if pitch_deg != 0.0:
+		return _sees3(head, angle_slack_deg) > 0.0
+	if head.y < y_band.x or head.y > y_band.y:
+		return false
 	var to := Vector2(head.x - eye.x, head.z - eye.z)
 	var d := to.length()
 	if d > reach + 0.6 or d < maxf(near, 0.05):
@@ -146,3 +216,20 @@ func would_see_standing(p: Vector2, feet_y: float, angle_slack_deg: float = 0.0)
 	if (to / d).dot(facing) < cos(deg_to_rad(half_deg + angle_slack_deg)):
 		return false
 	return not Level.segment_blocked(eye, head, occluders)
+
+
+## The pitched cone's test: the same rate curve as the floor cone, in 3D.
+func _sees3(head: Vector3, slack_deg: float) -> float:
+	var to := head - eye
+	var d := to.length()
+	if d > reach or d < 0.4:
+		return 0.0
+	var c := to.dot(dir3) / d
+	var edge := cos(deg_to_rad(half_deg + slack_deg))
+	if c < edge:
+		return 0.0
+	if Level.segment_blocked(eye, head, occluders):
+		return 0.0
+	var central := clampf(inverse_lerp(edge, 1.0, c), 0.0, 1.0)
+	var close := 1.0 - d / reach
+	return lerpf(0.55, 1.15, central) * lerpf(0.5, 1.5, close)

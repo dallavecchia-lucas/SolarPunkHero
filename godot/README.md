@@ -36,6 +36,19 @@ where.
 | **Quick tap** | Throw a **lure**: a micro-EMP bolt that flies along your facing, bounces off walls (each bounce clanks — guards in range turn Amber and walk over to look) and blinds any camera it passes within 3.2 m of for 2 s. Three charges; one regenerates every 14 s, and a Silent Takedown or a Close Shave refunds one. |
 | **In CQC** | Trace the cyan vector drawn on the bodies, or tap the ringed weak point. |
 
+In the core shaft the same thumb flies and climbs. Up/down is read as a signed
+offset from wherever the thumb was when the mode began, so a thumb that was
+pulled down to creep is not read as a flare the instant the wings open:
+
+| | Wings (the descent) | Snap-hook (the ascent) |
+|---|---|---|
+| **Enter** | Run off a ledge with the thumb down. Off it with the thumb up, you drop with the wings folded; touch to open them | Step onto a striped hook pad with an anchor in reach |
+| **Drag left/right** | Bank. The wall and the core ease you onto the tangent rather than into them | Step the marked anchor left/right along the arc (every anchor in reach is drawn; the marked one glints) |
+| **Drag down** | Flare: slow, near-hover sink | Zipping: brake. Hanging: pull in tight under the lip, out of sight |
+| **Push up** | Tuck and dive, fast, between the grid's beams | Hanging: climb over the rail, behind whoever is leaning on it |
+| **Release** | Fold the wings and drop. Landing auto-crouches; over a guard it is an **Aerial Takedown** | Fire and zip. Hanging: let the line pay out and drop to the ledge below |
+| **Quick tap** | A decoy fluttered down onto the deck below — or, inside a thermal, an **updraft** burst | A **magnet lure** stuck to the far railing of the deck overhead, so whoever is up there walks away from your edge |
+
 ### The level
 
 The facility is the runner's **hall**, four times over — the same architecture
@@ -72,16 +85,54 @@ stays the deck and a ramp is climbed from its foot. Each hall is a checkpoint:
    loud; steam risers stand in it like pillars. A tripwire, a pacer walking the
    width under the crucible crane, a furnace, a slag wagon, a camera on the
    quiet rubber lane and a quench tank on the other side that is anything but.
-4. **FACTORY CORE** (*overgrown*) — planters and trees round the core, vines
-   down the columns, a guard on a loop and one on the door. Reach the door to
-   finish; you get a rating (GHOST / SHADOW / OPERATIVE / BLOWN COVER) and the
-   run's stats.
+4. **CORE ATRIUM** (*overgrown*) — planters and trees round the core, vines
+   down the columns, a guard on a loop and one on the door. Its end wall is open:
+   the last door leads out onto a ledge in the **core shaft**.
+5. **CORE SHAFT** — below.
 
 A **blast door** between halls stays open until a lockdown. The chase camera sits
 low enough that the frame reaches up past the galleries to the trusses, stays
 out from under the galleries, and slides in rather than end up inside a
 container. A thumb held at the edge of the screen keeps steering that way — a
 hall is wider than a swipe.
+
+### The core shaft (spec §6–7)
+
+`CoreShaft` builds the runner's shaft with a floor and a roof. It is a 52 m pipe,
+108 m tall, with the core running up its axis, crossed by bridges and ringed with
+storage balconies. The junction ledge where you come in is 50 m above the floor
+and 58 m under the roof glazing. It forks:
+
+- **Down, on the wings.** A cantilevered board runs off to the right.
+  - A **Sky-Watcher** stands on her balcony, her cone looking *up* 50° across
+    the pipe. She is blind behind and under her own deck. Ride the thermal off
+    the east wall round the rim, set down on the catwalk behind and above her,
+    and drop over its rail: an **aerial takedown**.
+  - Below her is a **laser grid**: eight beams from the core to the wall,
+    turning. Dive between them.
+  - Then comes a **Bridge Sweeper**'s bridge. The **vent fan** under it blows
+    anything with wings back up to bridge level until its **breaker**, on the
+    sweeper's balcony, is cut.
+  - Finish at the **CORE INTAKE** on the floor.
+- **Up, on the snap-hook.** A spur off to the left ends in a hook pad.
+  - Zip up the west wall to a quiet balcony. From its pad the only anchors in
+    reach are under the **Overlook Sentry**'s balcony. Her cone looks *down*
+    52°, and she is blind to the underside of her own lip. Hang there, pull in
+    tight, and a single swipe pulls her **over the rail**. Or climb up behind
+    her.
+  - From her pad, hook the core collar. Cross a second sweeper's bridge to the
+    **anchor-lock console**; it unlocks the crown anchor.
+  - Finish at the **CORE CROWN** over the top of the core.
+- **Supplies.** Lure crates stand on three of the decks.
+- **Noise.** A landing faster than 13 m/s is heard, but a flared one isn't.
+- **Lockdown in the shaft.** No one comes down the pipe after you. Instead every
+  anchor is magnetised shut until no deck is still on the radio, and for at
+  least 10 s.
+
+Every deck works like a gallery: a flat layer with a slab under it. The slab is
+what blocks sight from above and below, so a balcony's blind spot is just its
+own slab. The deck guards have pitched 3D cones (`VisionCone.aim3`), tested
+in 3D on the CPU. Floor-cone guards on decks are clipped to their deck.
 
 ### Vision and sound
 
@@ -141,6 +192,7 @@ scripts/stealth/
   thumb.gd            the one-thumb recogniser (steer, creep, tap, release, swipes)
   hall_kit.gd         the runner's hall as a kit: shell, bays, galleries, doorways
   level.gd            the four halls, everything on their floors, the queries
+  core_shaft.gd       the shaft: decks, anchors, pads, fan, grid, thermals, goals
   infiltrator.gd      the player: movement, stance, vault, run/creep blend, poses
   guard.gd            three-tier AI, patrols, sweeps, investigation, pursuit
   sec_camera.gd       sweeping security cameras and their EMP state
@@ -181,6 +233,25 @@ SCRIPT=senses OUT=/tmp/senses godot --path . --fixed-fps 30 res://tools/stealth_
 - `senses` — the same line toward the sentry crouched vs standing (the crouched
   pass must read `sees=0.00`), the noise radius on each floor, a lure pulling the
   sentry off its post, and the gallery camera with and without an EMP.
+- `shaft` — stills from every level of the shaft, in every movement mode.
+- `descent` — the following checks in order:
+  1. Take off from the board, then measure level, dive and flare sink rates.
+  2. Fold onto the catwalk; the landing must be quiet.
+  3. Do the aerial takedown on the Sky-Watcher.
+  4. The fan must hold a fall above bridge level.
+  5. Cut the breaker.
+  6. Drop through the grid, then deliberately onto a beam.
+  7. Walk to the intake. Expect `goal=CORE INTAKE`.
+- `watchers` — the pitched cones. A glide straight past the core must be
+  spotted by the Sky-Watcher, while the rim route and a low pass must not be.
+  An untucked hang must be seen by the Overlook Sentry and a tucked one must
+  not. A hard landing must bring the Bridge Sweeper over.
+- `ascent` — the following checks in order:
+  1. Take the spur pad and the W1 rail.
+  2. Take the lip under the sentry, then the pull-down.
+  3. Hook the collar.
+  4. Use the console.
+  5. Reach the crown. Expect `goal=CORE CROWN`.
 
 ### Milestones
 
@@ -191,6 +262,7 @@ SCRIPT=senses OUT=/tmp/senses godot --path . --fixed-fps 30 res://tools/stealth_
 | ✅ | **Vision & sound** — geometry-clipped cones with shadow wedges and posture masking, surface-dependent noise ring |
 | ✅ | **AI & lures** — three-tier guards and cameras, bouncing lures, micro-EMP, close shaves, Red Lockdown with blast doors and pursuers, checkpoints |
 | ✅ | **CQC bullet-time** — silent takedown (choke/drag, jog sweep), panic brawl (parry/strike/silence), body-anchored prompts, hit-stop, thud, punch |
+| ✅ | **The vertical shaft** (spec v1.1) — the pipe with tiered balconies, a laser grid and a vent fan. Glide, flare, dive, fold and land, with thermals. Snap-hook aim, zip, brake, hang, tuck and climb. Sky-Watcher and Overlook Sentry pitched cones, the aerial takedown and the pull-down, two exits |
 | ⬜ | Tuning on real phones (swipe thresholds and steering gain are desk-tuned) |
 | ⬜ | Bespoke CQC animations — fights are authored bone-delta poses over the clips |
 
@@ -574,6 +646,7 @@ Two things worth knowing before editing:
 ```sh
 godot --path godot                       # editor
 godot --path godot -- --runner           # the landscape runner instead of the infiltration
+godot --path godot -- --shaft            # the infiltration, starting at the core shaft (?shaft on the web)
 godot --path godot --headless --quit-after 60   # smoke test, no window
 ```
 

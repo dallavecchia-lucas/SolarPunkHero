@@ -15,8 +15,10 @@ extends Node3D
 ##                  guards) or along the conveyor bay (a pacer, loud floors)
 ##   FOUNDRY        glowing grates over the pits, steam vents to hide behind,
 ##                  a tripwire, a pacer and a camera on the quiet lane
-##   FACTORY CORE   planters and trees round the core, a guard on a loop and
-##                  one on the door
+##   CORE ATRIUM    planters and trees round a feed column, a guard on a loop
+##                  and one on the far door
+##   CORE SHAFT     the vertical set-piece (CoreShaft): wings down, or the
+##                  snap-hook up
 ##
 ## Everything solid is an axis-aligned box with a bottom and a top — walls,
 ## columns, crates, wagons, machinery, doors. That one shape answers all four
@@ -65,8 +67,9 @@ var sections: Array = []
 var guards: Array = []          ## spawn specs
 var cameras: Array = []
 var lights: Array = []
-var goal := Rect2()
+var goals: Array = []            ## {rect, y, name}: stand in one to finish
 var core_pos := Vector3.ZERO
+var shaft: CoreShaft
 
 var _h: Dictionary = {}          ## the hall being authored
 var _kit: HallKit
@@ -539,6 +542,8 @@ func _author() -> void:
 	_hall_foundry()
 	_hall_core()
 	_wire()
+	shaft = CoreShaft.new()
+	shaft.author(self)
 
 
 ## 1. INTAKE — the loading end. Learn the hop on the tripwire, then cross a
@@ -741,12 +746,14 @@ func _hall_foundry() -> void:
 	peeks.append({"rect": _wr(-9, 9, 70, 81), "point": _w(0, 96)})
 
 
-## 4. FACTORY CORE — the plant has grown back over it. Planters and trees for
-## cover, one guard walking a loop round the core and one on the door.
+## 4. CORE ATRIUM — the plant has grown back over it. Planters and trees for
+## cover, one guard walking a loop round the feed column and one on the door
+## to the shaft.
 func _hall_core() -> void:
 	# the two trees have grown up through the low gallery, which is gone there
-	_begin_hall("FACTORY CORE", 3, Vector2(127, -218), Vector2(0, -1), 36.0,
-		[{"side": "start", "a": -5.0, "b": 5.0, "h": DOOR_H}],
+	_begin_hall("CORE ATRIUM", 3, Vector2(127, -218), Vector2(0, -1), 36.0,
+		[{"side": "start", "a": -5.0, "b": 5.0, "h": DOOR_H},
+		{"side": "end", "a": -5.0, "b": 5.0, "h": DOOR_H}],
 		[{"side": -1.0, "level": 0, "v0": 9.0, "v1": 18.0},
 		{"side": 1.0, "level": 0, "v0": 18.0, "v1": 27.0}])
 	_hall_lamps(Color8(200, 255, 170))
@@ -769,12 +776,13 @@ func _hall_core() -> void:
 		"loop": true})
 	guards.append({"pos": _w(0.0, 33.2), "facing": _wd(0, -1), "kind": "sweep",
 		"sweep": 50.0, "section": 3})
-	goal = _wr(-3.0, 3.0, 34.2, 36.0)
-	_sign("FACTORY CORE", 0.0, 7.6, 35.94, _wd(0, -1), Color8(120, 255, 190), 128)
+	_door(_wr(-5.0, 5.0, 36.0, 37.0), 3)
+	_sign("CORE ATRIUM", 0.0, 9.0, 0.06, _wd(0, 1), Color8(120, 255, 190), 128)
+	_sign("CORE SHAFT - UP OR DOWN", 0.0, 8.4, 35.94, _wd(0, -1), Color8(120, 255, 190))
 	_flow_dir(_wr(-14, 14, -1.2, 9), _wd(0, 1))
 	_flow_fork(_wr(-14, 14, 9, 16), _w(-8.0, 19.0), _w(8.0, 19.0))
 	_flow_dir(_wr(-14, 14, 16, 24), _wd(0, 1))
-	_flow_to(_wr(-14, 14, 24, 36), _w(0.0, 36.0))
+	_flow_to(_wr(-14, 14, 24, 36), _w(0.0, 38.0))
 
 
 ## Routes for progress and for the pursuers, and the checkpoints.
@@ -790,7 +798,7 @@ func _wire() -> void:
 	_h = halls[3]
 	mid.append(_w(0, 7))
 	var fork_b := [[_w(-8, 13), _w(-8, 25)], [_w(8, 13), _w(8, 25)]]
-	var tail := [_w(0, 35.5)]
+	var tail := [_w(0, 37.0)]
 	for a in fork_a:
 		for b in fork_b:
 			var line := PackedVector2Array(head + a + mid + b + tail)
@@ -813,11 +821,7 @@ func _wire() -> void:
 func floor_y(p: Vector2, from_y: float = 0.0) -> float:
 	var best := -INF
 	var below := -INF
-	var found := [0.0]
-	for h in heights:
-		if (h["rect"] as Rect2).has_point(p):
-			var k := inverse_lerp(float(h["from"]), float(h["to"]), p[int(h["axis"])])
-			found.append(lerpf(h["y0"], h["y1"], clampf(k, 0.0, 1.0)))
+	var found := _floors_at(p)
 	for y in found:
 		if absf(y - from_y) <= StealthTuning.STEP_UP:
 			best = maxf(best, y)
@@ -825,7 +829,40 @@ func floor_y(p: Vector2, from_y: float = 0.0) -> float:
 			below = maxf(below, y)
 	if best > -INF:
 		return best
-	return below if below > -INF else 0.0
+	return below if below > -INF else found[0]
+
+
+## Every floor under `p`: the base (the deck, or the bottom of the shaft) and
+## every raised zone over it.
+func _floors_at(p: Vector2) -> Array:
+	var base: Variant = shaft.base_at(p) if shaft != null else null
+	var found := [0.0 if base == null else float(base)]
+	for h in heights:
+		if (h["rect"] as Rect2).has_point(p):
+			var k := inverse_lerp(float(h["from"]), float(h["to"]), p[int(h["axis"])])
+			found.append(lerpf(h["y0"], h["y1"], clampf(k, 0.0, 1.0)))
+	return found
+
+
+## The highest floor at or below `y`: what something falling from there lands on.
+func floor_below(p: Vector2, y: float) -> float:
+	var best := -INF
+	for f in _floors_at(p):
+		if f <= y + 0.02:
+			best = maxf(best, f)
+	return best if best > -INF else -1000.0
+
+
+func in_shaft(p: Vector2) -> bool:
+	return shaft != null and shaft.in_shaft(p)
+
+
+## The goal under someone standing at `p`, `feet_y`, or "".
+func at_goal(p: Vector2, feet_y: float) -> String:
+	for g in goals:
+		if absf(float(g["y"]) - feet_y) < 0.4 and (g["rect"] as Rect2).has_point(p):
+			return g["name"]
+	return ""
 
 
 func surface_at(p: Vector2) -> String:
@@ -857,6 +894,8 @@ func section_at(p: Vector2) -> int:
 func cam_clamp(at: Vector3, around: Vector2) -> Vector3:
 	var p := Vector2(at.x, at.z)
 	var i := hall_at(p)
+	if i < 0 and in_shaft(around) and (in_shaft(p) or p.distance_to(CoreShaft.CENTRE) < CoreShaft.R + 4.0):
+		return shaft.cam_clamp(at)
 	if i < 0:
 		i = hall_at(around)
 	if i < 0:
@@ -874,7 +913,7 @@ func cam_clamp(at: Vector3, around: Vector2) -> Vector3:
 ## Does this box stand in the way of something whose feet are at `feet_y` and
 ## that is `height` tall? Open doors never do.
 static func box_blocks(b: Dictionary, feet_y: float, height: float) -> bool:
-	if b["open"]:
+	if b["open"] or b.get("ghost", false):
 		return false
 	return float(b["y1"]) > feet_y + StealthTuning.STEP_UP and float(b["y0"]) < feet_y + height
 
@@ -911,6 +950,8 @@ func collide(p: Vector2, radius: float, feet_y: float, height: float,
 					1: p.x = mx.x + radius
 					2: p.y = mn.y - radius
 					_: p.y = mx.y + radius
+	if shaft != null:
+		p = shaft.push(p, radius, feet_y, height)
 	return p
 
 
@@ -994,10 +1035,12 @@ func camera_block(a: Vector3, b: Vector3) -> float:
 
 ## The boxes that could cut a cone with its eye at `p`, nearest first, capped
 ## at what the shader can take.
-func occluders_near(p: Vector2, reach: float) -> Array:
+func occluders_near(p: Vector2, reach: float, band := Vector2(-INF, INF)) -> Array:
 	var found: Array = []
 	for b in boxes:
 		if b["open"] or not b["see"]:
+			continue
+		if float(b["y1"]) < band.x or float(b["y0"]) > band.y:
 			continue
 		var mn: Vector2 = b["min"]
 		var mx: Vector2 = b["max"]
@@ -1013,9 +1056,11 @@ func occluders_near(p: Vector2, reach: float) -> Array:
 
 
 ## The heading the run wants here, or Vector2.ZERO if no zone says.
-func heading_at(p: Vector2) -> Vector2:
+func heading_at(p: Vector2, y: float = 0.0) -> Vector2:
 	for z in flow:
 		if not (z["rect"] as Rect2).has_point(p):
+			continue
+		if y < float(z.get("y0", -INF)) or y > float(z.get("y1", INF)):
 			continue
 		match z["type"]:
 			"dir":
@@ -1142,6 +1187,8 @@ func laser_hit(p: Vector2, feet_y: float, top: float) -> Variant:
 # ---- geometry ---------------------------------------------------------------
 func _build() -> void:
 	_build_mats()
+	if shaft != null:
+		shaft.build(self)
 	for h in halls:
 		var root := Node3D.new()
 		root.transform = HallKit.frame(h)
@@ -1290,8 +1337,8 @@ func _sloped(st: SurfaceTool, h: Dictionary, lift: float) -> void:
 		Vector3(x1, y_at.call(x1, z0), z0), Vector3(x0, y_at.call(x0, z0), z0))
 
 
-## The core: a column of light up to the roof, collared, with the mains
-## running off it overhead; and the access door behind it, the end of the line.
+## The atrium's feed column: light up to the roof, collared, with the mains
+## running off it overhead.
 func _build_core() -> void:
 	var core := MeshInstance3D.new()
 	var mesh := CylinderMesh.new()
@@ -1320,20 +1367,6 @@ func _build_core() -> void:
 	HallKit.commit(self, st, _mat("struct3"))
 	lights.append({"pos": core_pos + Vector3(0, 6.0, 0), "color": Color8(120, 255, 200),
 		"range": 18.0, "energy": 2.6})
-
-	var door := MeshInstance3D.new()
-	var dm := BoxMesh.new()
-	dm.size = Vector3(5.6, 4.0, 0.2)
-	door.mesh = dm
-	var door_mat := StandardMaterial3D.new()
-	door_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	door_mat.albedo_color = Color8(80, 255, 190)
-	door.material_override = door_mat
-	var c := goal.get_center()
-	door.position = Vector3(c.x, 2.0, goal.position.y - 0.05)
-	add_child(door)
-	lights.append({"pos": Vector3(c.x, 3.0, goal.position.y + 2.5), "color": Color8(110, 255, 200),
-		"range": 9.0, "energy": 1.4})
 
 
 func _build_door(d: Dictionary) -> void:
@@ -1367,6 +1400,8 @@ func _set_door_y(d: Dictionary, open_k: float) -> void:
 
 
 func _build_laser(l: Dictionary) -> void:
+	if l["kind"] == "grid":
+		return                       # the shaft builds and turns its own
 	var a: Vector2 = l["a"]
 	var b: Vector2 = l["b"]
 	var root := Node3D.new()
@@ -1438,12 +1473,16 @@ func reset_live() -> void:
 		_set_door_y(d, 1.0)
 	for l in lasers:
 		l["cooldown"] = 0.0
+	if shaft != null:
+		shaft.reset()
 
 
 ## Animate doors. A door counts as solid from the moment it starts to fall —
 ## it is the slam, not the landing, that seals you in.
 func step(delta: float) -> bool:
 	var changed := false
+	if shaft != null:
+		shaft.step(delta)
 	for d in doors:
 		d["t"] = minf(1.0, float(d["t"]) + delta / StealthTuning.DOOR_TIME)
 		var k: float = d["t"]

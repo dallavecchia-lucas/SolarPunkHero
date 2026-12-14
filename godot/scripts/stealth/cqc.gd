@@ -14,12 +14,17 @@ extends Node3D
 ## that 3D path, read at the moment the swipe lands.
 ##
 ## Timing is in real seconds throughout. The world is at 15%; the player is not.
+##
+## The shaft adds two one-swipe takedowns with the same machinery: the AERIAL
+## (wings folded over a guard: the last two metres in bullet time, one swipe
+## straight down through them) and the PULL DOWN (hanging tight under a lip
+## with a sentry over it: one swipe out and down, and she goes over the rail).
 
 signal event(text: String, color: Color)
 signal finished(result: String, guard: Guard)
 
 var active := false
-var kind := ""                   ## "takedown" | "brawl"
+var kind := ""                   ## "takedown" | "brawl" | "aerial" | "pulldown"
 var reason := ""
 var guard: Guard
 var player: Infiltrator
@@ -45,6 +50,8 @@ var _cam_pick := 0               ## which of the fight-camera spots this fight u
 var _intro_from := Vector2.ZERO
 var _spot := Vector2.ZERO
 var _result := ""
+var _air_from := Vector3.ZERO
+var _anchor: Dictionary = {}
 var _mesh: ImmediateMesh
 var _rng := RandomNumberGenerator.new()
 
@@ -81,10 +88,31 @@ func start_takedown(g: Guard, from_jog: bool) -> void:
 		_spot = g.pos - g.facing * 0.8 + _right(g) * _side * 0.18
 
 
+## Folded wings over an unaware guard: hang over them for a beat in bullet
+## time, then one vertical swipe drives them into the deck.
+func start_aerial(g: Guard) -> void:
+	_begin(g, "aerial", "")
+	momentum = false
+	_air_from = player.world_pos()
+	var behind := g.facing if player.pos.distance_to(g.pos) < 0.05 else (player.pos - g.pos).normalized()
+	_spot = g.pos + behind * 0.45
+	steps = [_step_aerial()]
+	event.emit("AERIAL", StealthTuning.COL_PROMPT)
+
+
+## Hanging tight under a sentry's lip: one swipe out and down over the rail.
+func start_pulldown(g: Guard, a: Dictionary) -> void:
+	_begin(g, "pulldown", "")
+	momentum = false
+	_anchor = a
+	_spot = player.pos
+	steps = [_step_yank()]
+
+
 ## reason: bump (head-on), radio (caught in the wind-up), failed (a takedown
 ## that slipped), pursuer (a lockdown unit caught you)
 func start_brawl(g: Guard, why: String) -> void:
-	var carried := active and kind == "takedown"
+	var carried := active and kind in ["takedown", "aerial"]
 	if not carried:
 		_begin(g, "brawl", why)
 	kind = "brawl"
@@ -226,6 +254,30 @@ func _step_silence() -> Dictionary:
 		"ok_player": Infiltrator.POSE_SLAM, "ok_guard": Guard.POSE_LIMP, "finisher": true}
 
 
+## Straight down through the guard, from over its head to its hips.
+func _step_aerial() -> Dictionary:
+	return {"type": "swipe", "label": "AERIAL TAKEDOWN", "window": StealthTuning.STEP_WINDOW,
+		"path": func() -> PackedVector3Array:
+			var head := guard.rig.world("mixamorig_Head")
+			var hips := guard.rig.world("mixamorig_Hips")
+			return _bezier(head + Vector3.UP * 1.4, head + Vector3.UP * 0.5, hips + Vector3.UP * 0.1),
+		"guard_pose": {}, "player_pose": Infiltrator.POSE_AIR_STRIKE,
+		"ok_player": Runner.POSE_LAND, "ok_guard": Guard.POSE_LIMP, "finisher": true}
+
+
+## From her chest, out over the rail and down past the lip.
+func _step_yank() -> Dictionary:
+	return {"type": "swipe", "label": "PULL DOWN", "window": StealthTuning.STEP_WINDOW,
+		"path": func() -> PackedVector3Array:
+			var out: Vector2 = _anchor["out"]
+			var o := Vector3(out.x, 0, out.y)
+			var chest := guard.rig.world("mixamorig_Spine2")
+			return _bezier(chest - o * 0.1, chest + o * 1.1 + Vector3.DOWN * 0.4,
+				chest + o * 1.4 + Vector3.DOWN * 2.3),
+		"guard_pose": {}, "player_pose": Infiltrator.POSE_HANG,
+		"ok_player": Infiltrator.POSE_YANK, "ok_guard": Guard.POSE_RECOIL, "finisher": true}
+
+
 func _toward_player() -> Vector3:
 	var d := Vector3(player.pos.x - guard.pos.x, 0, player.pos.y - guard.pos.y)
 	return d.normalized() if d.length() > 0.01 else Vector3.ZERO
@@ -255,7 +307,10 @@ func step(delta: float, real_dt: float) -> void:
 			var k := clampf(phase_t / 0.2, 0.0, 1.0)
 			if not momentum:
 				player.pos = _intro_from.lerp(_spot, k * k * (3.0 - 2.0 * k))
-			player.face(guard.pos - player.pos)
+			if kind == "aerial":
+				player.feet_y = lerpf(_air_from.y, guard.y + 2.1, k * k * (3.0 - 2.0 * k))
+			if kind != "pulldown":
+				player.face(guard.pos - player.pos)
 			if phase_t >= 0.2:
 				_enter_step(false)
 		"prompt":
@@ -266,7 +321,11 @@ func step(delta: float, real_dt: float) -> void:
 				player.pos += player.heading * player.speed * delta
 			else:
 				player.pos = player.pos.lerp(_spot, clampf(real_dt * 8.0, 0.0, 1.0))
-			player.face(guard.pos - player.pos)
+			if kind == "aerial":
+				# hanging in the air over them, sinking slowly
+				player.feet_y = move_toward(player.feet_y, guard.y + 1.6, real_dt * 0.35)
+			if kind != "pulldown":
+				player.face(guard.pos - player.pos)
 			var s: Dictionary = steps[step_i]
 			if step_t > float(s["window"]):
 				_fail()
@@ -340,7 +399,12 @@ func _land() -> void:
 	punch = 1.0
 	sfx.play("thud", 2.0, 0.9 + _rng.randf() * 0.15)
 	player.set_overlay(s.get("ok_player", {}), 0.06)
-	if s.get("finisher", false):
+	if kind == "aerial":
+		player.finish_aerial(guard.y)
+	if s.get("finisher", false) and kind == "pulldown":
+		guard.set_overlay(s.get("ok_guard", {}), 0.06)
+		guard.pull_over(_anchor["out"])
+	elif s.get("finisher", false):
 		guard.set_overlay({}, 0.1)
 		guard.knock_out(_tuck_spot())
 	else:
@@ -351,6 +415,18 @@ func _land() -> void:
 
 func _fail() -> void:
 	sfx.play("fail", -2.0)
+	if kind == "pulldown":
+		# she was looking straight down at you: the radio comes up
+		event.emit("SHE SAW YOU", StealthTuning.COL_THREAT)
+		_result = "pull_failed"
+		guard.set_overlay({}, 0.1)
+		guard.spot()
+		_outro()
+		return
+	if kind == "aerial":
+		player.finish_aerial(guard.y)
+		player.pos = _spot
+		kind = "takedown"
 	if kind == "takedown":
 		# it breaks free and shouts: straight into a brawl
 		event.emit("BROKE FREE", StealthTuning.COL_THREAT)
@@ -367,9 +443,17 @@ func _fail() -> void:
 
 
 func _win() -> void:
-	_result = "takedown" if kind == "takedown" else "brawl_won"
-	event.emit("SILENT TAKEDOWN" if kind == "takedown" else "NEUTRALIZED",
-		StealthTuning.COL_SAFE if kind == "takedown" else StealthTuning.COL_SUSPECT)
+	var silent := kind != "brawl"
+	_result = "takedown" if silent else "brawl_won"
+	var text := "SILENT TAKEDOWN"
+	match kind:
+		"aerial":
+			text = "AERIAL TAKEDOWN"
+		"pulldown":
+			text = "OVER THE RAIL"
+		"brawl":
+			text = "NEUTRALIZED"
+	event.emit(text, StealthTuning.COL_SAFE if silent else StealthTuning.COL_SUSPECT)
 	sfx.play("chime", -6.0)
 	_outro()
 
@@ -385,6 +469,11 @@ func _close() -> void:
 	active = false
 	cooldown = 0.7
 	player.clear_overlay(0.3)
+	if kind == "pulldown":
+		if _result == "pull_failed":
+			player.drop()
+		else:
+			player.climb()
 	if guard.state == Guard.State.BRAWL:
 		guard.state = Guard.State.SUSPICIOUS
 		guard.suspicious_t = 4.0
@@ -393,12 +482,15 @@ func _close() -> void:
 	finished.emit(_result, guard)
 
 
-## Where the body ends up: tucked against the nearest cover, out of the lane.
+## Where the body ends up: tucked against the nearest cover at its height,
+## out of the lane — and never off the edge of its deck.
 func _tuck_spot() -> Vector2:
 	var best := guard.pos
 	var best_d := 3.2
 	for b in level.boxes:
-		if b["kind"] in ["door", "wall"] or b["open"] or not b["see"]:
+		if b["kind"] in ["door", "wall", "deck", "core"] or b["open"] or not b["see"]:
+			continue
+		if float(b["y1"]) < guard.y + 0.3 or float(b["y0"]) > guard.y + 1.8:
 			continue
 		var mn: Vector2 = b["min"]
 		var mx: Vector2 = b["max"]
@@ -407,6 +499,8 @@ func _tuck_spot() -> Vector2:
 		if d < best_d and d > 0.01:
 			best_d = d
 			best = q + (guard.pos - q).normalized() * 0.55
+	if guard.spec.has("bounds") and not guard._in_bounds(best):
+		return guard.pos
 	return best
 
 
@@ -434,8 +528,24 @@ func anchor_screen() -> Vector2:
 	return camera.unproject_position(path[path.size() / 2])
 
 
-## The camera over the player's shoulder, looking at the guard's chest.
+## The camera over the player's shoulder, looking at the guard's chest. The
+## shaft takedowns frame themselves: the aerial from above and behind the
+## guard, the pull-down from out in the shaft looking up at the rail.
 func ots_view() -> Transform3D:
+	if kind == "aerial" and guard != null:
+		var back := Vector3(-guard.facing.x, 0, -guard.facing.y)
+		var side := back.cross(Vector3.UP).normalized()
+		var at := guard.chest() + back * 3.2 + side * 1.2 + Vector3.UP * 3.0
+		at = level.cam_clamp(at, guard.pos)
+		return Transform3D(Basis.IDENTITY, at).looking_at(guard.chest() + Vector3.UP * 0.6, Vector3.UP)
+	if kind == "pulldown" and guard != null and not _anchor.is_empty():
+		var out: Vector2 = _anchor["out"]
+		var o := Vector3(out.x, 0, out.y)
+		var hand: Vector3 = _anchor["pos"]
+		var side := o.cross(Vector3.UP).normalized()
+		var at := hand + o * 3.6 + side * 1.4 + Vector3.DOWN * 1.0
+		at = level.cam_clamp(at, player.pos)
+		return Transform3D(Basis.IDENTITY, at).looking_at(hand.lerp(guard.chest(), 0.6), Vector3.UP)
 	var p := player.world_pos() + Vector3.UP * 1.55
 	var g := guard.chest() if guard != null else p + Vector3.FORWARD
 	var full: Vector3 = _ots_candidates(p, g)[_cam_pick]
