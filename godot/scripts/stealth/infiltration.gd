@@ -74,6 +74,9 @@ var _unfold_touch := false       ## this touch opened the wings: its tap is not 
 var _line_mesh: ImmediateMesh
 var _fov := StealthTuning.CAM_FOV
 var start_at := 0                ## ?shaft (or -- --shaft): start at the shaft's ledge
+var choosing := false            ## stopped at the shaft's interchange, choosing a way
+var _pick := 0                   ## the interchange: -1 up, +1 down, 0 neither (yet)
+var _look := 0.0                 ## ...and the camera's tilt there, -1 up .. +1 down
 
 
 func _ready() -> void:
@@ -245,6 +248,9 @@ func _restart_at(index: int) -> void:
 	goal_name = ""
 	_pull_t = 0.0
 	_unfold_touch = false
+	choosing = false
+	_pick = 0
+	_look = 0.0
 	_line_mesh.clear_surfaces()
 	thumb.reset()
 	_snap_camera()
@@ -279,7 +285,9 @@ func _on_touched(_at: Vector2) -> void:
 ## A quick tap: a lure, thrown the way the body is moving. In the air it is a
 ## decoy fluttered down onto whatever is below (or, inside a thermal, a burst
 ## of lift instead); on the line it is a magnet stuck to the deck overhead.
-func _on_tap(_at: Vector2) -> void:
+## On a hook pad it fires the hook, under a lip it climbs, and at the
+## interchange a tap on one of the two ways takes it.
+func _on_tap(at: Vector2) -> void:
 	if _swallow_tap:
 		_swallow_tap = false
 		return
@@ -288,7 +296,23 @@ func _on_tap(_at: Vector2) -> void:
 		return
 	if screen != Screen.PLAY or cqc.active or not player.running:
 		return
-	if player.mode == Infiltrator.Mode.MANTLE or player.vaulting:
+	if choosing:
+		var h := get_viewport().get_visible_rect().size.y
+		if at.y < h * 0.28:
+			_commit(-1)
+		elif at.y > h * 0.72:
+			_commit(1)
+		return
+	match player.mode:
+		Infiltrator.Mode.MANTLE:
+			return
+		Infiltrator.Mode.AIM:
+			player.fire()
+			return
+		Infiltrator.Mode.HANG:
+			player.climb()
+			return
+	if player.vaulting:
 		return
 	if player.mode == Infiltrator.Mode.GLIDE and level.shaft != null \
 			and level.shaft.thermal_at(player.pos, player.feet_y):
@@ -334,8 +358,8 @@ func _stick_target() -> Variant:
 	return Vector3(far.x, float(d["y"]) + 1.0, far.y)
 
 
-## A release: fold the wings, fire the hook, let go of the lip — or, on foot,
-## vault whatever is ahead.
+## A release: take the way picked at the interchange, fold the wings, fire
+## the hook, climb off the lip — or, on foot, vault whatever is ahead.
 func _on_release() -> void:
 	if _swallow_tap:
 		_swallow_tap = false
@@ -343,13 +367,17 @@ func _on_release() -> void:
 	_unfold_touch = false
 	if screen != Screen.PLAY or cqc.active:
 		return
+	if choosing:
+		if _pick != 0:
+			_commit(_pick)
+		return
 	match player.mode:
 		Infiltrator.Mode.GLIDE:
 			player.fold()
 		Infiltrator.Mode.AIM:
 			player.fire()
 		Infiltrator.Mode.HANG:
-			player.drop()
+			player.climb()
 		Infiltrator.Mode.GROUND:
 			if player.try_vault():
 				sfx.play("whoosh", -12.0, 1.1)
@@ -398,14 +426,17 @@ func _play(delta: float) -> void:
 
 	# 1. move
 	var steer := thumb.take_steer()
-	thumb.edge_drift = not player.on_line()
-	if not cqc.active:
+	thumb.edge_drift = not player.on_line() and not choosing
+	if choosing:
+		_choose()
+	elif not cqc.active:
 		player.move(delta, steer, thumb.creep if thumb.down else 0.0, thumb.vert, thumb.down)
 		var wire: Variant = player.laser_contact()
 		if wire != null and float(wire["cooldown"]) <= 0.0:
 			_trip(wire)
 	_player_events()
 	_check_zones()
+	_check_interchange()
 
 	# 2. noise
 	_make_noise(delta)
@@ -520,12 +551,68 @@ func _player_events() -> void:
 			"hang":
 				thumb.recentre()
 				sfx.play("clank", -10.0, 0.7)
-			"drop":
-				thumb.recentre()
-				sfx.play("whoosh", -12.0, 1.2)
 			"mantle", "mode":
 				thumb.recentre()
 	player.events.clear()
+
+
+## THE INTERCHANGE. Out of hall D's door onto the junction ledge, and the
+## ledge's flow stops you at its brink: nothing moves you on until you have
+## chosen. The camera hangs out over the well, and the thumb looks around
+## with it — drag up and it climbs the west wall to the hook anchors, drag
+## down and it drops over the end of the wing board. Far enough either way
+## picks that way; lift to take it (or tap the way, top or bottom).
+func _check_interchange() -> void:
+	if choosing or level.shaft == null or level.shaft.route != "" or cqc.active \
+			or player.mode != Infiltrator.Mode.GROUND or not player.running:
+		return
+	var deck: String = level.shaft.deck_at(player.pos, player.feet_y).get("name", "")
+	# walking onto the spur or the board is a choice too
+	if deck == "SPUR":
+		_commit(-1)
+		return
+	if deck == "BOARD":
+		_commit(1)
+		return
+	var at := player.pos - CoreShaft.CENTRE
+	if deck != "J0" or (player.pos.distance_to(CoreShaft.CHOICE) > 0.9 and at.y > 22.4):
+		return
+	choosing = true
+	_pick = 0
+	_look = 0.0
+	player.speed = 0.0
+	player.face(Vector2(0, -1))
+	thumb.recentre()
+	sfx.play("chime", -12.0, 0.7)
+
+
+func _choose() -> void:
+	var lock := StealthTuning.CHOICE_LOCK
+	if thumb.down:
+		if thumb.vert <= -lock:
+			_pick = -1
+		elif thumb.vert >= lock:
+			_pick = 1
+		elif absf(thumb.vert) < lock * 0.5:
+			_pick = 0
+	var want := clampf(thumb.vert / lock, -1.0, 1.0) if thumb.down else float(_pick)
+	_look = move_toward(_look, want, real_dt * 3.0)
+	player.speed = 0.0
+	player.face(Vector2(0, -1))
+
+
+func _commit(way: int) -> void:
+	choosing = false
+	_pick = 0
+	var up := way < 0
+	level.shaft.choose("up" if up else "down")
+	thumb.recentre()
+	if up:
+		hud.popup("UP  -  SNAP-HOOK", Color8(255, 210, 90))
+		sfx.play("clank", -6.0, 1.2)
+	else:
+		hud.popup("DOWN  -  WINGS", Color8(120, 255, 200))
+		sfx.play("whoosh", -6.0, 0.9)
 
 
 ## Standing on a breaker, a console or a crate in the shaft: use it.
@@ -771,7 +858,7 @@ func _check_cqc() -> void:
 ## folded the drop is steered onto them, and the last couple of metres become
 ## an aerial takedown — as long as they have not looked up and seen you.
 func _check_aerial() -> void:
-	if not player.airborne() or player.hang_drop or not player.running:
+	if not player.airborne() or not player.running:
 		return
 	var best: Guard = null
 	var best_d := StealthTuning.AERIAL_RETICLE
@@ -878,10 +965,8 @@ func _lockdown() -> void:
 		if g.is_active() and int(g.spec.get("section", 0)) == section:
 			g.hear(player.pos, "thud", player.feet_y + 1.0)
 	if level.in_shaft(player.pos):
-		# nobody follows you into the pipe; instead every anchor in it is
-		# magnetised shut until the decks calm down
-		level.shaft.jammed = true
-		hud.popup("ANCHORS JAMMED", StealthTuning.COL_ALERT)
+		# nobody follows you into the pipe: the decks are on alert until
+		# they calm down, and that is all
 		return
 	# pursuit units come in behind you
 	var prog := level.progress(player.pos)
@@ -899,8 +984,6 @@ func _end_lockdown(silent: bool) -> void:
 		return
 	lockdown = false
 	level.open_doors()
-	if level.shaft != null:
-		level.shaft.jammed = false
 	sfx.loop("alarm", false)
 	for g in guards:
 		g.stand_down()
@@ -964,7 +1047,7 @@ func _chase_view(snap: bool = false) -> Transform3D:
 	var p := player.world_pos()
 	if not snap:
 		_cam_fwd = _cam_fwd.slerp(player.heading, clampf(real_dt * 2.6, 0.0, 1.0)).normalized()
-	var air := _air_view()
+	var air := _choice_view() if choosing else _air_view()
 	if not air.is_empty():
 		var at: Vector3 = level.cam_clamp(air["at"], player.pos)
 		var rate: float = air["rate"]
@@ -1012,6 +1095,26 @@ func _chase_view(snap: bool = false) -> Transform3D:
 	var t := level.camera_block(eye, _cam_pos)
 	var cam := eye.lerp(_cam_pos, maxf(t - 0.04, 0.12)) if t < 1.0 else _cam_pos
 	return Transform3D(Basis.IDENTITY, cam).looking_at(_cam_look, Vector3.UP)
+
+
+## The interchange's view: from over the shoulder at the brink, out across
+## the well; tilted up the west wall to the hook pad's column and the hoops
+## over it, or down over the end of the board into the drop, as the thumb
+## looks (or as the pick holds it).
+func _choice_view() -> Dictionary:
+	var sh := level.shaft
+	var k := _look
+	var at := sh._p3(0.0, 3.9, 29.5)
+	var look := sh._p3(0.0, -1.5, 8.0)
+	if k < 0.0:
+		var u := smoothstep(0.0, 1.0, -k)
+		at = at.lerp(sh._p3(2.6, 2.4, 27.5), u)
+		look = look.lerp(sh._p3(-15.0, 10.0, 9.0), u)
+	elif k > 0.0:
+		var d := smoothstep(0.0, 1.0, k)
+		at = at.lerp(sh._p3(1.2, 4.4, 24.8), d)
+		look = look.lerp(sh._p3(7.5, -14.0, 4.0), d)
+	return {"at": at, "look": look, "rate": 4.0}
 
 
 ## Where the camera wants to be for a body that is not on its feet: behind
@@ -1277,8 +1380,9 @@ func _update_hud() -> void:
 	if cqc.active:
 		state["cqc"] = {"label": cqc.label(), "anchor": cqc.anchor_screen(), "left": cqc.remaining()}
 	elif thumb.down and screen == Screen.PLAY:
-		state["thumb"] = {"pos": thumb.pos, "creep": thumb.creep if player.mode == Infiltrator.Mode.GROUND else 0.0,
-			"vert": thumb.vert if player.mode != Infiltrator.Mode.GROUND else 0.0}
+		state["thumb"] = {"pos": thumb.pos,
+			"creep": thumb.creep if player.mode == Infiltrator.Mode.GROUND and not choosing else 0.0,
+			"vert": thumb.vert if player.mode != Infiltrator.Mode.GROUND or choosing else 0.0}
 
 	if screen == Screen.PLAY and not cqc.active:
 		_shaft_hud(state)
@@ -1297,50 +1401,64 @@ func _progress() -> float:
 	return level.progress(player.pos).x / total
 
 
-## The shaft's read-outs: what the thumb does in this mode, the hook's
-## targets, the height.
+## The shaft's read-outs: the interchange's two ways; what the thumb does
+## in this mode; the hook's target; the next place to make for; the height.
 func _shaft_hud(state: Dictionary) -> void:
 	if level.shaft == null or not level.in_shaft(player.pos):
+		return
+	if choosing:
+		state["choice"] = {"pick": _pick, "look": _look}
 		return
 	state["alt"] = "%+d M" % int(round(player.feet_y))
 	var hint := ["", ""]
 	var col := Color8(120, 255, 200)
+	var gold := Color8(255, 210, 90)
 	match player.mode:
 		Infiltrator.Mode.GLIDE:
-			hint = ["GLIDE", "DRAG UP: DIVE  DOWN: FLARE  LIFT: FOLD"]
+			hint = ["GLIDE", "DRAG UP: DIVE   DOWN: FLARE   LIFT: FOLD"]
 			if player.dive > 0.5:
 				hint[0] = "DIVE"
 			elif player.flare > 0.5:
 				hint[0] = "FLARE"
+			var below := level.floor_below(player.pos, player.feet_y)
 			if level.shaft.thermal_at(player.pos, player.feet_y):
 				hint[1] = "THERMAL  -  TAP: UPDRAFT"
+			elif below > CoreShaft.BOTTOM and player.feet_y - below < 5.0:
+				hint = ["OVER A DECK", "LIFT: FOLD AND SET DOWN"]
 			elif level.shaft.fan_blocks(player.pos, player.feet_y):
-				hint = ["FAN BLAST", "CUT THE BREAKER TO GET PAST"]
+				hint = ["FAN BLAST", "SET DOWN ON THE BRIDGE AND CUT THE BREAKER"]
 				col = StealthTuning.COL_SUSPECT
 		Infiltrator.Mode.FALL:
-			hint = ["LINE OUT", "TOUCH: WINGS"] if player.hang_drop else ["WINGS FOLDED", "TOUCH: OPEN THEM"]
+			hint = ["WINGS FOLDED", "TOUCH: OPEN THEM"]
+			if player.home_to != null:
+				hint[0] = "DROPPING ON HER"
 			col = Color(1, 1, 1, 0.85)
 		Infiltrator.Mode.AIM:
-			hint = ["SNAP-HOOK", "DRAG: TARGET  LIFT: FIRE  TAP: MAGNET"]
-			col = Color8(255, 210, 90)
+			hint = ["SNAP-HOOK LOCKED", "TAP OR LIFT: FIRE"]
+			col = gold
 		Infiltrator.Mode.ZIP:
-			hint = ["BRAKE" if player.braking else "ZIP", "PULL DOWN: BRAKE"]
-			col = Color8(255, 210, 90)
+			hint = ["BRAKE" if player.braking else "ZIP", "PULL DOWN: BRAKE   TAP: MAGNET LURE"]
+			col = gold
 		Infiltrator.Mode.HANG:
-			if player.tight > 0.85:
-				hint = ["HIDDEN UNDER THE LIP", "PUSH UP: CLIMB  LIFT: DROP"]
+			if _guard_over_lip() != null:
+				hint = ["SENTRY OVERHEAD", "HOLD + PULL DOWN: PULL HER OVER   LIFT: CLIMB"]
+				col = StealthTuning.COL_PROMPT
+			elif player.tight > 0.85:
+				hint = ["HIDDEN UNDER THE LIP", "LIFT: CLIMB UP   HOLD: STAY TUCKED"]
 				col = Color8(150, 255, 140)
 			else:
-				hint = ["HANGING", "PULL DOWN: TUCK IN  PUSH UP: CLIMB"]
-				col = Color8(255, 210, 90)
+				hint = ["HANGING IN VIEW", "HOLD: TUCK IN   LIFT: CLIMB UP"]
+				col = StealthTuning.COL_SUSPECT
 		Infiltrator.Mode.GROUND:
 			var d := level.shaft.deck_at(player.pos, player.feet_y)
-			if not d.is_empty() and d["name"] == "J0":
-				hint = ["", "< SNAP-HOOK      WINGS >"]
+			var name: String = d.get("name", "")
+			var pad := level.shaft.pad_at(player.pos, player.feet_y)
+			if not pad.is_empty() and (pad["anchor"] as Dictionary)["locked"]:
+				hint = ["ANCHOR LOCKED", "THE CONSOLE UNLOCKS IT"]
+				col = StealthTuning.COL_SUSPECT
+			elif name == "C1":
+				hint = ["", "THROUGH THE HATCH: DROP ON HER"]
 				col = Color(1, 1, 1, 0.8)
-			elif level.shaft.fan["on"] and player.feet_y < -30.0 and player.feet_y > -40.0:
-				hint = ["", "THE FAN BREAKER IS ON THIS LEVEL"]
-				col = Color(1, 1, 1, 0.7)
 	if hint[0] != "" or hint[1] != "":
 		state["hint"] = {"title": hint[0], "sub": hint[1], "color": col}
 	if player.mode == Infiltrator.Mode.AIM:
@@ -1352,3 +1470,26 @@ func _shaft_hud(state: Dictionary) -> void:
 				continue
 			marks.append({"at": camera.unproject_position(at), "sel": is_same(a, player.anchor)})
 		state["aim"] = marks
+	# where to make for next, unless the body is busy on the line
+	if player.mode in [Infiltrator.Mode.GROUND, Infiltrator.Mode.GLIDE, Infiltrator.Mode.FALL]:
+		var o := level.shaft.objective(player.pos, player.feet_y)
+		if not o.is_empty():
+			var at: Vector3 = o["at"]
+			state["next"] = {"at": camera.unproject_position(at), "front": not camera.is_position_behind(at),
+				"label": o["label"], "dist": int(round(at.distance_to(player.world_pos()))),
+				"color": gold if o["way"] == "up" else Color8(120, 255, 200)}
+
+
+## The guard standing over the lip you hang from, if there is one.
+func _guard_over_lip() -> Guard:
+	if player.mode != Infiltrator.Mode.HANG or player.anchor.is_empty():
+		return null
+	var a: Dictionary = player.anchor
+	var edge: Vector2 = a["edge"]
+	var deck_y: float = (a["deck"] as Dictionary)["y"]
+	for g in guards:
+		if g.state in [Guard.State.DOWN, Guard.State.BRAWL]:
+			continue
+		if absf(g.y - deck_y) <= 0.5 and g.pos.distance_to(edge) < StealthTuning.PULL_RANGE:
+			return g
+	return null

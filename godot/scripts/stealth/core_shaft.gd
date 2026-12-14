@@ -5,28 +5,43 @@ extends RefCounted
 ## The runner's shaft with a floor and a roof: a 52 m pipe, 108 m tall, the
 ## core running up its axis, crossed by bridges and ringed with storage
 ## balconies. Hall D's end door opens onto a junction ledge 50 m above the
-## floor and 58 m under the roof glazing, and the ledge forks:
+## floor and 58 m under the roof glazing.
 ##
-##   WINGS        a cantilevered board off the right. Run off its end with the
-##                thumb down and the solar wings open. Round the rim past a
-##                Sky-Watcher on her balcony (she looks UP across the pipe, and
-##                is blind behind and under her own deck), through a rotating
-##                laser grid, onto the bridge where a sweeper guards the vent
-##                fan's breaker — the fan's blast lets nothing past until it is
-##                cut — and down to the CORE INTAKE on the floor.
-##   SNAP-HOOK    a spur off the left ending in a hook pad. Aim up the west
-##                wall, zip, hang under an Overlook Sentry's balcony (she looks
-##                DOWN, and is blind to the underside of her own lip), pull her
-##                over the rail; then across the core collar and a sweeper's
-##                bridge to the console that unlocks the crown anchors, and up
-##                to the CORE CROWN.
+## THE INTERCHANGE. The ledge is a place you stop at, like the runner's
+## intersection: the camera hovers out over the well while you choose, and
+## you choose with the thumb — drag up and the view climbs the west wall to
+## the hook anchors, drag down and it drops over the end of the wing board —
+## then lift to go. Until you lift, nothing moves you off the ledge. The two
+## ways are two different places from then on:
+##
+##   DOWN · WINGS     run off the board's end with the wings open. Round the
+##                    rim past a Sky-Watcher on her balcony (she looks UP
+##                    across the pipe, and is blind behind and under her own
+##                    deck) — or onto the catwalk over her back and through
+##                    its hatch, to drop on her — through a rotating laser
+##                    grid, onto the bridge where a sweeper guards the vent
+##                    fan's breaker (the fan's blast throws anything over the
+##                    open pipe back up to the bridge until it is cut), and
+##                    down to the CORE INTAKE on the floor. Every deck on the
+##                    way down has an open edge to walk off, and walking off
+##                    it opens the wings.
+##   UP · SNAP-HOOK   a chain of hook pads, each with ONE anchor above it:
+##                    stand on the pad, tap, and the line takes you up. Up the
+##                    west wall, under an Overlook Sentry's balcony (she looks
+##                    DOWN, and is blind to the underside of her own lip) —
+##                    climb past her or pull her over the rail — across the
+##                    core collar and a sweeper's bridge to the console that
+##                    unlocks the crown anchor, and up to the CORE CROWN. The
+##                    climb's decks are railed all round with rails too high
+##                    to vault, and a hang can only go up: there is no way to
+##                    fall off the climb into the descent.
 ##
 ## Authored in the shaft's own frame: a across (+x), b along (+z, back toward
 ## the hall), y up, with the junction at y 0 — the halls' deck. Every deck is a
 ## flat height zone with a slab under it that blocks sight from above and from
-## below — a balcony's blind spot is nothing more than that slab — railings
-## that a release vaults, and the same box rules as the rest of the level. The
-## wall and the core are circles, which Level.collide() hands to push().
+## below — a balcony's blind spot is nothing more than that slab — and the
+## same box rules as the rest of the level. The wall and the core are circles,
+## which Level.collide() hands to push().
 
 const CENTRE := Vector2(127.0, -281.0)
 const R := 26.0                  ## the wall, as in the runner's shaft
@@ -38,7 +53,7 @@ const DOOR_TOP := 7.0
 const DOOR_HALF_ANG := 0.2       ## the doorway's half-width round the wall, radians
 const THROAT_HW := 5.0
 const FAN_Y := -42.0
-const FAN_LIFT_H := 6.0          ## the fan's blast reaches this far up
+const FAN_LIFT_H := 10.0         ## the blast reaches this far up: to just over the bridge
 const GRID_Y := -26.0
 const GRID_BEAMS := 8
 const GRID_SPIN := 0.45          ## rad/s
@@ -46,17 +61,18 @@ const GRID_IN := 4.4
 const GRID_OUT := 25.7
 
 const SKY := 4                   ## the shaft's section index (after the four halls)
+const CHOICE := Vector2(127.0, -260.0)  ## the interchange: where you stand to choose (a 0, b 21)
 
 var lvl: Level
-var decks: Array = []            ## {name, rect, y, edges: Vector4(a0, a1, b0, b1), variant}
+var decks: Array = []            ## {name, rect, y, edges: Vector4(a0, a1, b0, b1), variant, launch}
 var anchors: Array = []          ## {pos, kind, deck, out, edge, land, climb, locked, group, node}
-var pads: Array = []             ## {rect, y}
+var pads: Array = []             ## {rect, y, anchor}
 var thermals: Array = []         ## {at, r, y0, y1}
 var zones: Array = []            ## {rect, y, kind, used, at, lamp}
 var fan := {"on": true, "spin": 1.0, "angle": 0.0, "node": null}
 var grid := {"angle": 0.0, "nodes": [], "lasers": []}
-var solids: Array = []           ## the shaft's sight-blocking boxes, for hook LOS
-var jammed := false              ## a lockdown magnetises every anchor shut
+var route := ""                  ## "" at the interchange until you choose, then "up" or "down"
+var j0_flow := {}                ## the ledge's flow: to the choice spot, then the way you chose
 var _anchor_mats := {}
 var _lamp_mats := {}
 
@@ -88,26 +104,23 @@ func author(level: Level) -> void:
 	core["ghost"] = true
 	lvl.sections.append({"name": "CORE SHAFT", "spawn": _p(0.0, 24.5), "heading": Vector2(0, -1),
 		"rect": _rr(-R, R, -R, 26.0)})
-	for b in lvl.boxes:
-		if b["see"] and _rr(-R - 1, R + 1, -R - 1, 26.0).intersects(Rect2(b["min"], (b["max"] as Vector2) - (b["min"] as Vector2))):
-			solids.append(b)
 
 
-## The ledge through the door, the hook spur to the left and the wing board
-## to the right, and the fork between them.
+## The interchange: the ledge through the door, where you stop and choose,
+## with the hook spur to the left and the wing board to the right. Nothing
+## carries you off it until you have chosen (see Infiltration._choose).
 func _junction() -> void:
 	_deck("J0", -5.0, 5.0, 18.0, 27.0, 0.0, [["s"], ["e", 22.0, 26.0], ["w", 22.0, 26.0]], 3)
-	var spur := _deck("SPUR", -12.0, -5.0, 18.0, 22.0, 0.0, [["n"], ["s"], ["w"]], 3)
-	_deck("BOARD", 5.0, 9.0, 8.0, 22.0, 0.0, [["n"], ["e"], ["w", 8.0, 18.0]], 3)
-	_pad(spur, -12.0, -9.5, 18.2, 21.8)
-	_flow(_rr(-5.0, 5.0, 18.0, 27.0), 0.0, {"type": "fork", "axis": 0, "split": CENTRE.x,
-		"sign": 1.0, "a": _p(-8.0, 20.0), "b": _p(7.0, 20.0)})
+	_deck("SPUR", -12.0, -5.0, 18.0, 22.0, 0.0, [["n"], ["s"], ["w"]], 3)
+	_deck("BOARD", 5.0, 9.0, 8.0, 22.0, 0.0, [["n"], ["e"], ["w", 8.0, 18.0]], 3, "glide")
+	j0_flow = {"type": "to", "target": CHOICE}
+	_flow(_rr(-5.0, 5.0, 18.0, 27.0), 0.0, j0_flow)
 	_flow(_rr(-12.0, -5.0, 18.0, 22.0), 0.0, {"type": "to", "target": _p(-10.75, 20.0)})
-	_flow(_rr(5.0, 9.0, 8.0, 22.0), 0.0, {"type": "dir", "dir": Vector2(0, -1)})
-	lvl._signs.append({"text": "UP: SNAP-HOOK", "pos": _p3(-11.0, 4.6, 23.6), "face": Vector2(0.35, -1).normalized(),
-		"color": Color8(255, 210, 90), "size": 72})
-	lvl._signs.append({"text": "DOWN: WINGS", "pos": _p3(8.0, 4.6, 23.5), "face": Vector2(-0.35, -1).normalized(),
-		"color": Color8(120, 255, 200), "size": 72})
+	_flow(_rr(5.0, 9.0, 8.0, 22.0), 0.0, {"type": "to", "target": _p(7.0, 4.0)})
+	# the two ways, on plates along the brink's railing, read from the door:
+	# up is the spur's way, on the left; down the board's, on the right
+	_board_sign("UP: HOOK", -1.95, 1.62, 18.0, Vector2(0, 1), Color8(255, 210, 90), 3.4)
+	_board_sign("DOWN: WINGS", 1.95, 1.62, 18.0, Vector2(0, 1), Color8(120, 255, 200), 3.4)
 	lvl._signs.append({"text": "CORE SHAFT", "pos": _p3(0.0, 9.5, 25.2), "face": Vector2(0, -1),
 		"color": Color8(120, 255, 190), "size": 128})
 	lvl.lights.append({"pos": _p3(0.0, 4.5, 22.0), "color": Color8(255, 214, 160), "range": 16.0,
@@ -116,19 +129,24 @@ func _junction() -> void:
 
 ## Spec §7's descent: the Sky-Watcher's balcony with the unguarded catwalk over
 ## the back of it, the laser grid, the sweeper's bridge with the fan breaker,
-## the fan, and the floor.
+## the fan, and the floor. Every deck leads to an open edge, and every open
+## edge is a take-off.
 func _descent() -> void:
-	var c1 := _deck("C1", -6.0, 6.0, -25.3, -21.5, -11.0, [["n"], ["e"], ["w"]], 1)
+	# the catwalk over her back: railed all round but for a hatch over her
+	# shoulders. Walk through it and you drop, wings folded, onto her.
+	var c1 := _deck("C1", -6.0, 6.0, -25.3, -21.5, -11.0,
+		[["n", -6.0, -1.4], ["n", 1.4, 6.0], ["e"], ["w"]], 1, "fall")
 	var sw1 := _deck("SW1", -7.0, 7.0, -25.0, -16.0, -18.0,
 		[["n", -7.0, -3.5], ["n", 3.5, 7.0], ["e"], ["w"]], 1)
-	_flow(_rr(-6.0, 6.0, -25.3, -21.5), -11.0, {"type": "dir", "dir": Vector2(0, 1)})
-	_flow(_rr(-7.0, 7.0, -25.0, -16.0), -18.0, {"type": "dir", "dir": Vector2(0, 1)})
+	_flow(_rr(-6.0, 6.0, -25.3, -21.5), -11.0, {"type": "to", "target": _p(0.0, -19.5)})
+	_flow(_rr(-7.0, 7.0, -25.0, -16.0), -18.0, {"type": "to", "target": _p(0.0, -13.5)})
 	lvl.guards.append({"pos": _p(0.0, -17.2), "facing": Vector2(0, 1), "kind": "sweep",
 		"sweep": 36.0, "pitch": 50.0, "half": 24.0, "range": 32.0, "floor": -18.0,
 		"bounds": [sw1["rect"]], "section": SKY, "role": "SKY-WATCHER"})
 	_crate_on(sw1, -5.6, -23.5)
 	_crate_on(sw1, 5.4, -24.0, 1.2, 1.2, 2.2)
 	_crate_on(c1, 4.2, -24.4)
+	lvl._cube("hazard", _rr(-1.4, 1.4, -21.9, -21.5), -11.0, -10.98)
 	lvl.lights.append({"pos": _p3(0.0, -14.2, -23.5), "color": Color8(255, 176, 110), "range": 14.0,
 		"energy": 1.4})
 
@@ -141,16 +159,17 @@ func _descent() -> void:
 	_place_grid()
 
 	# the sweeper's bridge out from the core to the east balcony, where the
-	# breaker is
+	# breaker is; once it is thrown, the way on is off the balcony's north end
 	var b3 := _deck("B3", 4.3, 17.0, -2.5, 2.5, -34.0, [["n"], ["s"]], 1)
 	var e3 := _deck("E3", 17.0, 25.6, -7.0, 7.0, -34.0,
 		[["n", 17.0, 22.0], ["s", 17.0, 22.0], ["w", -7.0, -2.5], ["w", 2.5, 7.0]], 1)
+	var breaker := _zone("breaker", e3, 21.6, 23.4, 1.6, 4.4, _p3(24.6, -34.0, 3.0))
 	_flow(_rr(4.3, 17.0, -2.5, 2.5), -34.0, {"type": "dir", "dir": Vector2(1, 0)})
-	_flow(_rr(17.0, 25.6, -7.0, 7.0), -34.0, {"type": "to", "target": _p(22.4, 3.0)})
+	_flow(_rr(17.0, 25.6, -7.0, 7.0), -34.0, {"type": "to", "target": _p(22.4, 3.0),
+		"gate": breaker, "then": _p(23.2, 9.5)})
 	lvl.guards.append({"pos": _p(7.0, 0.0), "kind": "patrol", "route": [_p(7.0, 0.0), _p(19.5, 0.0)],
 		"wait": 1.6, "range": 9.0, "floor": -34.0, "bounds": [b3["rect"], e3["rect"]],
 		"section": SKY, "role": "BRIDGE SWEEPER"})
-	_zone("breaker", e3, 21.6, 23.4, 1.6, 4.4, _p3(24.6, -34.0, 3.0))
 	_zone("crate", e3, 19.0, 21.0, -6.4, -4.6, _p3(20.0, -34.0, -5.5))
 	lvl.lights.append({"pos": _p3(21.0, -30.5, 0.0), "color": Color8(255, 150, 90), "range": 14.0,
 		"energy": 1.5})
@@ -171,24 +190,22 @@ func _descent() -> void:
 		"range": 22.0, "energy": 1.6})
 
 
-## Spec §7's ascent: a quiet balcony up the west wall, the Overlook Sentry's
-## balcony over it, the core collar, the sweeper's bridge to the console, and
-## the crown gantry over the top of the core.
+## Spec §7's ascent, as a chain: every hook pad has one anchor over it, and
+## every anchor puts you on a deck whose flow walks you to the next pad. The
+## spur pad to a quiet balcony up the west wall; its pad to the lip under the
+## Overlook Sentry's balcony; hers to the core collar; across the sweeper's
+## bridge to the console; the console balcony's pad to the crown gantry.
 func _ascent() -> void:
 	var w1 := _deck("W1", -25.6, -18.0, 3.0, 13.0, 9.0, [["e"], ["n"], ["s"]], 2)
-	_pad(w1, -25.4, -19.2, 3.2, 6.2)
-	_flow(_rr(-25.6, -18.0, 3.0, 13.0), 9.0, {"type": "to", "target": _p(-22.0, 4.6)})
-	_anchor(w1, "e", 10.2, "rail")
-	_anchor(w1, "e", 7.8, "lip")
+	var w1_rail := _anchor(w1, "e", 10.2, "rail")
+	_flow(_rr(-25.6, -18.0, 3.0, 13.0), 9.0, {"type": "to", "target": _p(-22.3, 4.7)})
 	_crate_on(w1, -23.6, 11.2)
 	lvl.lights.append({"pos": _p3(-22.0, 12.5, 8.0), "color": Color8(170, 220, 255), "range": 12.0,
 		"energy": 1.3})
 
 	var n2 := _deck("N2", -25.6, -17.5, -11.0, -1.0, 19.0, [["e"], ["n"], ["s"]], 2)
-	_pad(n2, -25.2, -20.0, -10.8, -8.0)
+	var n2_lip := _anchor(n2, "e", -6.0, "lip")
 	_flow(_rr(-25.6, -17.5, -11.0, -1.0), 19.0, {"type": "to", "target": _p(-22.6, -9.4)})
-	_anchor(n2, "e", -6.0, "lip")
-	_anchor(n2, "n", -21.0, "lip")
 	lvl.guards.append({"pos": _p(-18.3, -6.0), "facing": Vector2(1, 0), "kind": "sweep",
 		"sweep": 30.0, "pitch": -52.0, "half": 22.0, "range": 26.0, "floor": 19.0,
 		"bounds": [n2["rect"]], "section": SKY, "role": "OVERLOOK SENTRY"})
@@ -199,7 +216,7 @@ func _ascent() -> void:
 	# the core collar, the sweeper's bridge east, and the console balcony
 	var k2 := _deck("K2", -7.0, 7.0, -7.0, 7.0, 27.0,
 		[["n"], ["s"], ["w"], ["e", -7.0, -2.5], ["e", 2.5, 7.0]], 2)
-	_anchor(k2, "w", -2.0, "rail")
+	var k2_rail := _anchor(k2, "w", -2.0, "rail")
 	_flow(_rr(-7.0, -4.0, -7.0, 7.0), 27.0, {"type": "fork", "axis": 1, "split": CENTRE.y,
 		"sign": 1.0, "a": _p(1.0, -5.6), "b": _p(1.0, 5.6)})
 	_flow(_rr(-4.0, 4.0, 4.0, 7.0), 27.0, {"type": "to", "target": _p(5.6, 1.0)})
@@ -208,26 +225,33 @@ func _ascent() -> void:
 	var b4 := _deck("B4", 7.0, 17.0, -2.5, 2.5, 27.0, [["n"], ["s"]], 2)
 	_flow(_rr(7.0, 17.0, -2.5, 2.5), 27.0, {"type": "dir", "dir": Vector2(1, 0)})
 	var e3u := _deck("E3U", 17.0, 25.6, -7.0, 7.0, 27.0,
-		[["n", 17.0, 22.0], ["s", 17.0, 22.0], ["w", -7.0, -2.5], ["w", 2.5, 7.0]], 2)
-	_flow(_rr(17.0, 25.6, -7.0, 7.0), 27.0, {"type": "to", "target": _p(22.8, -4.0)})
-	_pad(e3u, 19.4, 24.0, -6.2, 0.2)
+		[["n"], ["s"], ["w", -7.0, -2.5], ["w", 2.5, 7.0]], 2)
+	var console := _zone("console", e3u, 22.0, 23.6, -5.6, -2.4, _p3(24.4, 27.0, -4.0))
+	_flow(_rr(17.0, 25.6, -7.0, 7.0), 27.0, {"type": "to", "target": _p(22.8, -4.0),
+		"gate": console, "then": _p(21.4, -3.0)})
 	lvl.guards.append({"pos": _p(8.0, 0.0), "kind": "patrol", "route": [_p(8.0, 0.0), _p(17.8, 0.0)],
 		"wait": 1.4, "range": 9.0, "floor": 27.0, "bounds": [b4["rect"], e3u["rect"], k2["rect"]],
 		"section": SKY, "role": "BRIDGE SWEEPER"})
-	_zone("console", e3u, 22.0, 23.6, -5.6, -2.4, _p3(24.4, 27.0, -4.0))
 	_zone("crate", k2, -6.4, -4.6, 4.6, 6.4, _p3(-5.5, 27.0, 5.5))
 	lvl.lights.append({"pos": _p3(0.0, 31.0, 0.0), "color": Color8(120, 255, 200), "range": 16.0,
 		"energy": 1.6})
 	lvl.lights.append({"pos": _p3(21.0, 30.5, 0.0), "color": Color8(170, 220, 255), "range": 13.0,
 		"energy": 1.3})
 
-	# the crown: a gantry over the top of the core, locked until the console
+	# the crown: a gantry over the top of the core, its anchor locked until
+	# the console
 	var crown := _deck("CROWN", -10.0, 10.0, -10.0, 10.0, 43.0, [["n"], ["s"], ["w"], ["e"]], 2)
-	_anchor(crown, "e", 3.0, "rail", "crown")
+	var crown_rail := _anchor(crown, "e", 3.0, "rail", "crown")
 	_flow(_rr(-10.0, 10.0, -10.0, 10.0), 43.0, {"type": "to", "target": _p(0.0, 0.0)})
 	lvl.goals.append({"rect": _rr(-2.6, 2.6, -2.6, 2.6), "y": 43.0, "name": "CORE CROWN"})
 	lvl.lights.append({"pos": _p3(0.0, 46.5, 0.0), "color": Color8(200, 240, 255), "range": 18.0,
 		"energy": 1.8})
+
+	# the pads, each with the one anchor it reaches
+	_pad(_named("SPUR"), -12.0, -9.5, 18.2, 21.8, w1_rail)
+	_pad(w1, -25.4, -19.2, 3.2, 6.2, n2_lip)
+	_pad(n2, -25.2, -20.0, -10.8, -8.0, k2_rail)
+	_pad(e3u, 19.4, 24.0, -6.2, 0.2, crown_rail)
 
 
 ## Storage balconies round the wall: somewhere to set down on the way down,
@@ -261,10 +285,17 @@ func _throat() -> void:
 # ---- authoring helpers ----------------------------------------------------------
 ## A deck: a flat height zone, the slab under it, its frame, and the railings
 ## named in `rails`, each [side] or [side, from, to] with side one of n s e w.
+## `launch` is what stepping off its open edge does: "glide" (the wings open),
+## "fall" (a drop, folded), or "" — no stepping off at all. By default the
+## descent's decks (variant 1) launch a glide and nothing else launches; the
+## railings of a deck that cannot launch are too high to vault.
 func _deck(name: String, a0: float, a1: float, b0: float, b1: float, y: float, rails: Array,
-		variant: int) -> Dictionary:
+		variant: int, launch: String = "auto") -> Dictionary:
 	var rect := _rr(a0, a1, b0, b1)
-	var d := {"name": name, "rect": rect, "y": y, "edges": Vector4(a0, a1, b0, b1), "variant": variant}
+	if launch == "auto":
+		launch = "glide" if variant == 1 else ""
+	var d := {"name": name, "rect": rect, "y": y, "edges": Vector4(a0, a1, b0, b1), "variant": variant,
+		"launch": launch}
 	decks.append(d)
 	lvl.heights.append({"rect": rect, "y0": y, "y1": y, "axis": 0, "from": rect.position.x,
 		"to": rect.end.x})
@@ -315,7 +346,7 @@ func _rail(d: Dictionary, spec: Array) -> void:
 			at = e.x + 0.1
 	var r := _rr(lo, hi, at - 0.08, at + 0.08) if along_a else _rr(at - 0.08, at + 0.08, lo, hi)
 	var box := lvl._box_r(r, y + 0.15, y + 1.15, "rail", false)
-	box["vault"] = true
+	box["vault"] = d["launch"] != ""
 	var key := "struct%d" % int(d["variant"])
 	lvl._cube(key, r, y + 1.02, y + 1.12)
 	lvl._cube(key, r.grow(-0.03), y + 0.52, y + 0.58)
@@ -348,16 +379,38 @@ func _crate_on(d: Dictionary, a: float, b: float, w: float = 1.3, dd: float = 1.
 		lvl._cube("crate_b", r.grow(-0.08), y + 1.15, y + h)
 
 
-func _pad(d: Dictionary, a0: float, a1: float, b0: float, b1: float) -> void:
+## A hook pad: stand on it and the hook locks onto its one anchor.
+func _pad(d: Dictionary, a0: float, a1: float, b0: float, b1: float, anchor: Dictionary) -> void:
 	var rect := _rr(a0, a1, b0, b1)
-	pads.append({"rect": rect, "y": d["y"]})
+	pads.append({"rect": rect, "y": d["y"], "anchor": anchor})
 	lvl._cube("hazard", rect, float(d["y"]), float(d["y"]) + 0.015)
+
+
+func _named(name: String) -> Dictionary:
+	for d in decks:
+		if d["name"] == name:
+			return d
+	return {}
+
+
+## A plate on a railing, facing `face` (toward whoever is meant to read it),
+## with a hazard stripe along its foot.
+func _board_sign(text: String, a: float, y: float, b: float, face: Vector2, color: Color,
+		width: float) -> void:
+	var f := face.normalized()
+	var f3 := Vector3(f.x, 0, f.y)
+	var at := _p3(a, y, b)
+	var basis := Basis.looking_at(-f3, Vector3.UP)
+	HallKit.box(lvl._st("dark", Vector2(at.x, at.z)), at - f3 * 0.06, Vector3(width, 0.62, 0.08), basis)
+	HallKit.box(lvl._st("hazard", Vector2(at.x, at.z)), at - f3 * 0.07 + Vector3.DOWN * 0.36,
+		Vector3(width, 0.1, 0.1), basis)
+	lvl._signs.append({"text": text, "pos": at + f3 * 0.02, "face": f, "color": color, "size": 56})
 
 
 ## A snap-hook anchor on a deck's edge. "rail": a hoop on the railing — zip to
 ## it and you mantle over onto the deck. "lip": a ring under the slab's edge —
 ## you hang there, under the deck, and climb up, pull down or drop from it.
-func _anchor(d: Dictionary, side: String, along: float, kind: String, group: String = "") -> void:
+func _anchor(d: Dictionary, side: String, along: float, kind: String, group: String = "") -> Dictionary:
 	var e: Vector4 = d["edges"]
 	var y: float = d["y"]
 	var edge: Vector2
@@ -384,16 +437,19 @@ func _anchor(d: Dictionary, side: String, along: float, kind: String, group: Str
 		hand = Vector3(at.x, y - 0.38, at.y) + out3 * 0.05
 	var land := at - out * 1.0
 	var climb := at - out * 1.7
-	anchors.append({"pos": hand, "kind": kind, "deck": d, "out": out, "edge": at,
+	var a := {"pos": hand, "kind": kind, "deck": d, "out": out, "edge": at,
 		"land": Vector3(land.x, y, land.y), "climb": Vector3(climb.x, y, climb.y),
-		"locked": group != "", "group": group, "node": null})
+		"locked": group != "", "group": group, "node": null}
+	anchors.append(a)
+	return a
 
 
 func _zone(kind: String, d: Dictionary, a0: float, a1: float, b0: float, b1: float,
-		prop: Vector3) -> void:
+		prop: Vector3) -> Dictionary:
 	var y: float = d["y"]
-	zones.append({"rect": _rr(a0, a1, b0, b1), "y": y, "kind": kind, "used": false, "at": prop,
-		"lamp": null})
+	var zone := {"rect": _rr(a0, a1, b0, b1), "y": y, "kind": kind, "used": false, "at": prop,
+		"lamp": null}
+	zones.append(zone)
 	var p := Vector2(prop.x, prop.z)
 	match kind:
 		"breaker", "console":
@@ -409,6 +465,7 @@ func _zone(kind: String, d: Dictionary, a0: float, a1: float, b0: float, b1: flo
 			box["vault"] = true
 			lvl._cube("crate_b", r, y, y + 0.9)
 			lvl._cube("glow_c", r.grow(0.03), y + 0.62, y + 0.72)
+	return zone
 
 
 ## Flow on a deck: only for something standing at that height.
@@ -440,6 +497,7 @@ func build(level: Level) -> void:
 	_build_anchors(root)
 	_build_zones(root)
 	_build_thermals(root)
+	_build_beacons(root)
 
 
 func _build_wall(root: Node3D) -> void:
@@ -767,6 +825,40 @@ func _build_thermals(root: Node3D) -> void:
 	HallKit.commit(root, st, mat)
 
 
+## Light standing over the way on: a gold column rising off every hook pad
+## (tallest at the interchange's), and a green one falling off the end of the
+## wing board — up and down, readable from the door.
+func _build_beacons(root: Node3D) -> void:
+	var specs := []
+	for i in pads.size():
+		var pad: Dictionary = pads[i]
+		var c: Vector2 = (pad["rect"] as Rect2).get_center()
+		var y: float = pad["y"]
+		specs.append([c, y + 0.05, y + (16.0 if i == 0 else 3.2), 1.0 if i == 0 else 0.7,
+			Color8(255, 200, 80)])
+	specs.append([_p(7.0, 8.6), 0.0, -22.0, 1.3, Color8(110, 255, 190)])
+	for spec in specs:
+		var mat := ShaderMaterial.new()
+		mat.shader = load("res://shaders/light_shaft.gdshader")
+		mat.set_shader_parameter("tint", spec[4])
+		mat.set_shader_parameter("strength", 0.42)
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var at: Vector2 = spec[0]
+		var r: float = spec[3]
+		var b0 := Vector3(at.x, spec[1], at.y)
+		var b1 := Vector3(at.x, spec[2], at.y)
+		for k in 3:
+			var ang := k * PI / 3.0
+			var sv := Vector3(cos(ang), 0, sin(ang)) * r
+			var quad := [b0 - sv, b0 + sv, b1 + sv * 0.6, b1 - sv * 0.6]
+			var uvs := [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]
+			for i in [0, 1, 2, 0, 2, 3]:
+				st.set_uv(uvs[i])
+				st.add_vertex(quad[i])
+		HallKit.commit(root, st, mat)
+
+
 # ---- live state ---------------------------------------------------------------------------
 func step(delta: float) -> void:
 	grid["angle"] = fposmod(float(grid["angle"]) + GRID_SPIN * delta, TAU)
@@ -781,7 +873,8 @@ func step(delta: float) -> void:
 
 
 func reset() -> void:
-	jammed = false
+	route = ""
+	j0_flow["target"] = CHOICE
 	fan["on"] = true
 	fan["spin"] = 1.0
 	for a in anchors:
@@ -801,6 +894,59 @@ func unlock(group: String) -> void:
 		if a["group"] == group:
 			a["locked"] = false
 			_paint_anchor(a)
+
+
+## The interchange: lift on a choice and the ledge's flow takes you that way.
+func choose(way: String) -> void:
+	route = way
+	j0_flow["target"] = _p(-8.0, 20.0) if way == "up" else _p(7.0, 20.0)
+
+
+func zone_of(kind: String) -> Dictionary:
+	for z in zones:
+		if z["kind"] == kind:
+			return z
+	return {}
+
+
+## Where to go next from here, for the HUD's marker: {at, label, way}, or
+## empty. Up: the hook pad on the deck you are on, the console while the
+## crown anchor is locked, then the crown. Down: the end of the board, the
+## fan breaker while the fan turns, then the intake.
+func objective(p: Vector2, y: float) -> Dictionary:
+	var d := deck_at(p, y)
+	var name: String = d.get("name", "")
+	if route == "up":
+		var console := zone_of("console")
+		match name:
+			"J0", "SPUR":
+				return _mark_pad(0, "HOOK PAD")
+			"W1":
+				return _mark_pad(1, "HOOK PAD")
+			"N2":
+				return _mark_pad(2, "HOOK PAD")
+			"K2", "B4", "E3U":
+				if not console["used"]:
+					return {"at": (console["at"] as Vector3) + Vector3.UP * 1.0, "label": "ANCHOR CONSOLE",
+						"way": "up"}
+				return _mark_pad(3, "HOOK PAD")
+			"CROWN":
+				return {"at": _p3(0.0, 43.5, 0.0), "label": "CORE CROWN", "way": "up"}
+		return {}
+	if route == "down":
+		if name == "J0" or name == "BOARD":
+			return {"at": _p3(7.0, 0.5, 8.4), "label": "JUMP", "way": "down"}
+		var breaker := zone_of("breaker")
+		if not breaker["used"]:
+			return {"at": (breaker["at"] as Vector3) + Vector3.UP * 1.0, "label": "FAN BREAKER", "way": "down"}
+		return {"at": _p3(0.0, BOTTOM + 0.5, 5.8), "label": "CORE INTAKE", "way": "down"}
+	return {}
+
+
+func _mark_pad(i: int, label: String) -> Dictionary:
+	var pad: Dictionary = pads[i]
+	var c: Vector2 = (pad["rect"] as Rect2).get_center()
+	return {"at": Vector3(c.x, float(pad["y"]) + 0.3, c.y), "label": label, "way": "up"}
 
 
 func use_zone(z: Dictionary) -> void:
@@ -861,8 +1007,7 @@ func steer(p: Vector2, y: float, heading: Vector2, delta: float) -> Vector2:
 ## Lift under the wings here: the fan's blast while it turns, a thermal.
 func updraft(p: Vector2, y: float) -> float:
 	var lift := 0.0
-	var r := p.distance_to(CENTRE)
-	if float(fan["spin"]) > 0.15 and y > FAN_Y - 0.5 and y < FAN_Y + FAN_LIFT_H and r < R:
+	if fan_blocks(p, y):
 		lift = StealthTuning.FAN_LIFT * float(fan["spin"]) + 1.6
 	if thermal_at(p, y):
 		lift += StealthTuning.THERMAL_LIFT
@@ -876,9 +1021,27 @@ func thermal_at(p: Vector2, y: float) -> bool:
 	return false
 
 
+## The fan's blast, over the open pipe: a deck between it and you takes it,
+## so over the bridge and its balcony you can set down.
 func fan_blocks(p: Vector2, y: float) -> bool:
-	return float(fan["spin"]) > 0.15 and y > FAN_Y - 0.5 and y < FAN_Y + FAN_LIFT_H \
-		and p.distance_to(CENTRE) < R
+	if float(fan["spin"]) <= 0.15 or y <= FAN_Y - 0.5 or y >= FAN_Y + FAN_LIFT_H \
+			or p.distance_to(CENTRE) >= R:
+		return false
+	for d in decks:
+		var dy: float = d["y"]
+		if dy > FAN_Y and dy < y + 0.1 and (d["rect"] as Rect2).grow(0.6).has_point(p):
+			return false
+	return true
+
+
+## What stepping off the deck at `p` does: "glide", "fall" or "" (it can't).
+## Only once you have chosen DOWN at the interchange: the way up never leads
+## off an edge, not even off the board's.
+func launch_from(p: Vector2, y: float) -> String:
+	var d := deck_at(p, y)
+	if route != "down" or d.is_empty():
+		return ""
+	return d["launch"]
 
 
 func pad_at(p: Vector2, y: float) -> Dictionary:
@@ -902,29 +1065,19 @@ func deck_at(p: Vector2, y: float) -> Dictionary:
 	return {}
 
 
-## The anchors a hook could reach from feet at `p`, `feet_y`: above, in range,
-## in clear line, not locked. Sorted left to right as seen along `ref`.
+## The anchor the hook locks onto from feet at `p`, `feet_y`: the one over the
+## pad you are standing on, unless it is still locked. As a one-entry list
+## {anchor, ang, dist}, the angle seen along `ref`.
 func aim_candidates(p: Vector2, feet_y: float, ref: Vector2) -> Array:
-	var chest := Vector3(p.x, feet_y + 1.3, p.y)
-	var out: Array = []
-	if jammed:
-		return out
-	for a in anchors:
-		if a["locked"]:
-			continue
-		var at: Vector3 = a["pos"]
-		if at.y - feet_y < StealthTuning.HOOK_MIN_RISE:
-			continue
-		var d := chest.distance_to(at)
-		if d > StealthTuning.HOOK_RANGE or d < 2.0:
-			continue
-		var stop := at - (at - chest).normalized() * 0.3
-		if Level.segment_blocked(chest, stop, solids):
-			continue
-		var flat := Vector2(at.x - p.x, at.z - p.y)
-		out.append({"anchor": a, "ang": ref.angle_to(flat), "dist": d})
-	out.sort_custom(func(l, r): return l["ang"] < r["ang"])
-	return out
+	var pad := pad_at(p, feet_y)
+	if pad.is_empty():
+		return []
+	var a: Dictionary = pad["anchor"]
+	if a["locked"]:
+		return []
+	var at: Vector3 = a["pos"]
+	var flat := Vector2(at.x - p.x, at.z - p.y)
+	return [{"anchor": a, "ang": ref.angle_to(flat), "dist": Vector3(p.x, feet_y + 1.3, p.y).distance_to(at)}]
 
 
 ## Keep a camera inside the pipe and off the core.

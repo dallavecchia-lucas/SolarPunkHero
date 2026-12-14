@@ -225,7 +225,6 @@ var mode: int = Mode.GROUND
 var vy := 0.0
 var dive := 0.0                  ## 0..1, the thumb pushed up in a glide
 var flare := 0.0                 ## 0..1, pulled down
-var hang_drop := false           ## this FALL is a paid-out line, not folded wings
 var home_to: Variant = null      ## a fold-drop is steered onto this (a guard)
 var anchor: Dictionary = {}      ## the anchor marked, zipped to or hung from
 var aim_list: Array = []         ## {anchor, ang, dist}, left to right
@@ -234,8 +233,6 @@ var braking := false
 var tight := 0.0                 ## hanging: 0 swung out .. 1 pulled in under the lip
 var hang_t := 0.0
 var events: Array = []           ## {type, ...}: drained by the director each frame
-var _aim_px := 0.0
-var _aim_ref := Vector2(0, -1)
 var _zip_speed := 0.0
 var _land_t := 0.0
 var _burst_t := 0.0
@@ -340,7 +337,6 @@ func place(at: Vector2, dir: Vector2) -> void:
 	vy = 0.0
 	dive = 0.0
 	flare = 0.0
-	hang_drop = false
 	home_to = null
 	anchor = {}
 	aim_list = []
@@ -368,7 +364,7 @@ func on_line() -> bool:
 func head_height() -> float:
 	match mode:
 		Mode.GLIDE, Mode.FALL:
-			return 1.7 if hang_drop else 0.55
+			return 0.55
 		Mode.ZIP, Mode.HANG:
 			return 1.7
 		Mode.MANTLE:
@@ -383,7 +379,7 @@ func head() -> Vector3:
 func body_top() -> float:
 	match mode:
 		Mode.GLIDE, Mode.FALL:
-			return 2.0 if hang_drop else 0.7
+			return 0.7
 		Mode.ZIP, Mode.HANG:
 			return 2.0
 		Mode.MANTLE:
@@ -424,7 +420,7 @@ func move(delta: float, steer_px: float, want_creep: float, vert: float = 0.0,
 		Mode.GLIDE, Mode.FALL:
 			_fly(delta, steer_px, vert, held)
 		Mode.AIM:
-			_aim(delta, steer_px)
+			_aim(delta)
 		Mode.ZIP:
 			_zip(delta, vert, held)
 		Mode.HANG:
@@ -432,18 +428,18 @@ func move(delta: float, steer_px: float, want_creep: float, vert: float = 0.0,
 		Mode.MANTLE:
 			_mantle(delta)
 		_:
-			_ground(delta, steer_px, held)
+			_ground(delta, steer_px)
 	moved = pos.distance_to(before) if mode == Mode.GROUND else 0.0
 
 
-func _ground(delta: float, steer_px: float, held: bool) -> void:
+func _ground(delta: float, steer_px: float) -> void:
 	var before := pos
 	if knock_t > 0.0:
 		knock_t -= delta
 		var k := clampf(knock_t / 0.45, 0.0, 1.0)
 		pos += _knock_dir * StealthTuning.KNOCKBACK * 2.2 * k * delta
 		pos = level.collide(pos, StealthTuning.RADIUS, feet_y, body_top())
-		_settle(held)
+		_settle(before)
 		_sync_transform()
 		return
 
@@ -476,7 +472,7 @@ func _ground(delta: float, steer_px: float, held: bool) -> void:
 	if absf(side) > 0.0001 and (pos - before).dot(right()) * signf(side) < absf(side) * 0.5:
 		_lateral = 0.0
 	blocked_ahead = (pos - before).dot(heading) < speed * delta * 0.35
-	if not _settle(held):
+	if not _settle(before):
 		return
 
 	var vel := (pos - before) / maxf(delta, 0.0001)
@@ -495,12 +491,20 @@ func _ground(delta: float, steer_px: float, held: bool) -> void:
 
 
 ## Put the feet on whatever is under them. In the shaft, stepping off an edge
-## is a take-off: wings open if the thumb is down, folded if it is not.
+## is a take-off — or not, by the deck stepped off (`from` is where the feet
+## were): the descent's decks open the wings, the catwalk's hatch drops you
+## folded, and the climb's decks and the interchange do not let you off at
+## all: their edge is as good as a wall. A vault over a railing is a drop.
 ## Returns false if we left the ground.
-func _settle(held: bool) -> bool:
+func _settle(from: Vector2, vault: bool = false) -> bool:
 	var support := level.floor_y(pos, feet_y)
 	if support < feet_y - 0.6 and level.in_shaft(pos):
-		_take_off(held)
+		var how := level.shaft.launch_from(from, feet_y)
+		if how == "":
+			pos = from
+			speed = 0.0
+			return true
+		_take_off(how == "glide" and not vault)
 		return false
 	feet_y = support
 	return true
@@ -539,14 +543,13 @@ func _step_vault(delta: float) -> void:
 		# over a railing into the shaft: the vault was a release, so the
 		# wings are folded and you drop
 		feet_y = maxf(feet_y, _vault_floor)
-		_settle(false)
+		_settle(_vault_from, true)
 	_sync_transform()
 
 
 # ---- the wings ---------------------------------------------------------------------
 func _take_off(open: bool) -> void:
 	mode = Mode.GLIDE if open else Mode.FALL
-	hang_drop = false
 	vaulting = false
 	knock_t = 0.0
 	vy = 0.0
@@ -563,7 +566,6 @@ func fold() -> bool:
 	if mode != Mode.GLIDE:
 		return false
 	mode = Mode.FALL
-	hang_drop = false
 	_set_wings(false)
 	_emit("fold")
 	return true
@@ -574,7 +576,6 @@ func unfold() -> bool:
 	if mode != Mode.FALL:
 		return false
 	mode = Mode.GLIDE
-	hang_drop = false
 	home_to = null
 	speed = maxf(speed, 3.0)
 	_set_wings(true)
@@ -617,8 +618,7 @@ func _fly(delta: float, steer_px: float, vert: float, held: bool) -> void:
 		vy = lerpf(vy, want_vy, clampf(delta * (4.0 if dive > 0.5 else 2.4), 0.0, 1.0))
 	else:
 		speed = move_toward(speed, 0.0, delta * 7.0)
-		var cap_fall := StealthTuning.HANG_DROP_FALL if hang_drop else StealthTuning.FOLD_MAX_FALL
-		vy = maxf(vy - StealthTuning.FOLD_GRAVITY * delta, -cap_fall)
+		vy = maxf(vy - StealthTuning.FOLD_GRAVITY * delta, -StealthTuning.FOLD_MAX_FALL)
 		if level.shaft != null and level.shaft.fan_blocks(pos, feet_y):
 			unfold()                 # the fan's blast throws the wings open
 			_emit("blown")
@@ -640,7 +640,6 @@ func _land(y: float) -> void:
 	var impact := -vy
 	feet_y = y
 	mode = Mode.GROUND
-	hang_drop = false
 	vy = 0.0
 	dive = 0.0
 	flare = 0.0
@@ -662,47 +661,21 @@ func finish_aerial(y: float) -> void:
 
 
 # ---- the snap-hook -----------------------------------------------------------------
+## A hook pad underfoot with its anchor open: stop and lock on to it.
 func _try_aim() -> void:
 	var list := level.shaft.aim_candidates(pos, feet_y, facing)
 	if list.is_empty():
 		return
 	mode = Mode.AIM
-	_aim_ref = facing
 	aim_list = list
 	aim_i = 0
-	var best := INF
-	for i in list.size():
-		if absf(float(list[i]["ang"])) < best:
-			best = absf(float(list[i]["ang"]))
-			aim_i = i
-	anchor = aim_list[aim_i]["anchor"]
-	_aim_px = 0.0
+	anchor = list[0]["anchor"]
 	speed = 0.0
 	_emit("aim")
 
 
-func _aim(delta: float, steer_px: float) -> void:
+func _aim(delta: float) -> void:
 	speed = 0.0
-	var list := level.shaft.aim_candidates(pos, feet_y, _aim_ref)
-	if list.is_empty():
-		mode = Mode.GROUND
-		anchor = {}
-		_emit("mode")
-		return
-	var keep := -1
-	for i in list.size():
-		if is_same(list[i]["anchor"], anchor):
-			keep = i
-	aim_list = list
-	aim_i = keep if keep >= 0 else clampi(aim_i, 0, list.size() - 1)
-	_aim_px += steer_px
-	while _aim_px >= StealthTuning.AIM_STEP_PX:
-		_aim_px -= StealthTuning.AIM_STEP_PX
-		aim_i = mini(aim_i + 1, aim_list.size() - 1)
-	while _aim_px <= -StealthTuning.AIM_STEP_PX:
-		_aim_px += StealthTuning.AIM_STEP_PX
-		aim_i = maxi(aim_i - 1, 0)
-	anchor = aim_list[aim_i]["anchor"]
 	var at: Vector3 = anchor["pos"]
 	var to := Vector2(at.x - pos.x, at.z - pos.y)
 	if to.length() > 0.1:
@@ -754,9 +727,9 @@ func _arrive() -> void:
 
 func _hang(delta: float, vert: float, held: bool) -> void:
 	hang_t += delta
-	var want := 1.0 if hang_t < StealthTuning.HANG_GRACE else 0.0
-	if held and vert > 0.3:
-		want = 1.0
+	# tucked in under the lip while the thumb is on the glass (and for a
+	# moment after arriving); swung out, in plain view, when it is not
+	var want := 1.0 if held or hang_t < StealthTuning.HANG_GRACE else 0.0
 	tight = move_toward(tight, want, delta * 3.5)
 	if held and vert < -0.55 and hang_t > 0.2:
 		climb()
@@ -770,25 +743,13 @@ func _hang(delta: float, vert: float, held: bool) -> void:
 	_sync_transform()
 
 
-## Push up while hanging: over the rail onto the deck — behind whoever is
-## leaning on it.
+## Lift (or push up) while hanging: over the rail onto the deck — behind
+## whoever is leaning on it. Up is the only way off a hang: the climb never
+## drops you back into the pipe.
 func climb() -> void:
 	if mode != Mode.HANG:
 		return
 	_start_mantle(anchor["climb"], -(anchor["out"] as Vector2))
-
-
-## Release while hanging: let the line pay out and drop to the ledge below.
-func drop() -> bool:
-	if mode != Mode.HANG:
-		return false
-	mode = Mode.FALL
-	hang_drop = true
-	vy = 0.0
-	speed = 0.0
-	anchor = {}
-	_emit("drop")
-	return true
 
 
 func _start_mantle(to: Vector3, dir: Vector2) -> void:
@@ -860,7 +821,7 @@ func _sync_transform() -> void:
 	var yaw := atan2(-facing.x, -facing.y)
 	var b := Basis(Vector3.UP, yaw)
 	var origin := world_pos()
-	if airborne() and not hang_drop:
+	if airborne():
 		var pitch := deg_to_rad(18.0)
 		if mode == Mode.GLIDE:
 			pitch = deg_to_rad(lerpf(74.0, 98.0, dive) - 30.0 * flare)
@@ -894,7 +855,7 @@ func animate(delta: float, real_dt: float) -> void:
 			if flare > 0.02:
 				rig.apply(Runner.POSE_OPEN, flare * 0.8)
 		Mode.FALL:
-			rig.apply(POSE_HANG if hang_drop else Runner.POSE_DIVE, 1.0)
+			rig.apply(Runner.POSE_DIVE, 1.0)
 		Mode.ZIP:
 			rig.apply(POSE_ZIP, 1.0)
 		Mode.HANG:

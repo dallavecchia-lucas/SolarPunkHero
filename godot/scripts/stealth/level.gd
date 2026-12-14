@@ -1066,7 +1066,11 @@ func heading_at(p: Vector2, y: float = 0.0) -> Vector2:
 			"dir":
 				return z["dir"]
 			"to":
-				return ((z["target"] as Vector2) - p).normalized()
+				# a gated flow makes for its target until the zone it names
+				# has been used, then for `then`
+				var gate: Dictionary = z.get("gate", {})
+				var t: Vector2 = z["then"] if not gate.is_empty() and gate["used"] else z["target"]
+				return (t - p).normalized()
 			_:
 				var across := (p[int(z["axis"])] - float(z["split"])) * float(z["sign"])
 				var t: Vector2 = z["a"] if across < 0.0 else z["b"]

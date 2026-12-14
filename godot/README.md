@@ -38,16 +38,27 @@ where.
 
 In the core shaft the same thumb flies and climbs. Up/down is read as a signed
 offset from wherever the thumb was when the mode began, so a thumb that was
-pulled down to creep is not read as a flare the instant the wings open:
+pulled down to creep is not read as a flare the instant the wings open.
 
-| | Wings (the descent) | Snap-hook (the ascent) |
+At the shaft's door you stop at **the interchange** and choose. Drag up and the
+view climbs the west wall to the hook anchors; drag down and it drops over the
+end of the wing board. Drag far enough either way and that way lights up; lift
+to take it. You can also tap the UP or DOWN panel. Nothing moves you off the
+ledge until you choose. From then on the two ways are separate places:
+
+| | Wings (DOWN, the descent) | Snap-hook (UP, the ascent) |
 |---|---|---|
-| **Enter** | Run off a ledge with the thumb down. Off it with the thumb up, you drop with the wings folded; touch to open them | Step onto a striped hook pad with an anchor in reach |
-| **Drag left/right** | Bank. The wall and the core ease you onto the tangent rather than into them | Step the marked anchor left/right along the arc (every anchor in reach is drawn; the marked one glints) |
-| **Drag down** | Flare: slow, near-hover sink | Zipping: brake. Hanging: pull in tight under the lip, out of sight |
-| **Push up** | Tuck and dive, fast, between the grid's beams | Hanging: climb over the rail, behind whoever is leaning on it |
-| **Release** | Fold the wings and drop. Landing auto-crouches; over a guard it is an **Aerial Takedown** | Fire and zip. Hanging: let the line pay out and drop to the ledge below |
-| **Quick tap** | A decoy fluttered down onto the deck below — or, inside a thermal, an **updraft** burst | A **magnet lure** stuck to the far railing of the deck overhead, so whoever is up there walks away from your edge |
+| **Enter** | Walk off the end of the board, or off any open edge on the way down: the wings open on their own. The catwalk's hatch is the exception: through it you drop folded, onto the guard below | Step onto a striped hook pad (a gold light stands on each). The hook locks onto the pad's one anchor |
+| **Drag left/right** | Bank. The wall and the core ease you onto the tangent rather than into them | — |
+| **Drag down** | Flare: slow, near-hover sink | Zipping: brake |
+| **Push up** | Tuck and dive, fast, between the grid's beams | Hanging: climb over the rail |
+| **Hold** | — | Hanging: stay tucked under the lip, out of sight. Hold and pull down with a guard over the lip: pull her over the rail |
+| **Release** | Fold the wings and drop. Landing auto-crouches; over a deck it is how you set down; over a guard it is an **Aerial Takedown** | On a pad: fire and zip. Hanging: climb over the rail, behind whoever is leaning on it |
+| **Quick tap** | A decoy fluttered down onto the deck below — or, inside a thermal, an **updraft** burst | On a pad: fire. Hanging: climb. Zipping: a **magnet lure** stuck to the far railing of the deck overhead, so whoever is up there walks away from your edge |
+
+A diamond marks where to go next, with its distance: the next hook pad, the
+console, the board's end, the fan breaker, the goal. It is pinned to the edge
+of the screen when it is out of view.
 
 ### The level
 
@@ -101,33 +112,50 @@ hall is wider than a swipe.
 `CoreShaft` builds the runner's shaft with a floor and a roof. It is a 52 m pipe,
 108 m tall, with the core running up its axis, crossed by bridges and ringed with
 storage balconies. The junction ledge where you come in is 50 m above the floor
-and 58 m under the roof glazing. It forks:
+and 58 m under the roof glazing. It is **the interchange**, like the runner's
+intersection: you stop at its brink, the camera hangs out over the well, and
+you choose (see the table above). Plates on the brink's rail read
+`UP: HOOK` (the spur, to the left) and `DOWN: WINGS` (the board, to the right).
+A gold column of light rises off the spur's hook pad, and a green one falls
+off the end of the board.
 
-- **Down, on the wings.** A cantilevered board runs off to the right.
+The two ways never cross. Only the descent's decks have edges you can step
+off, and only once you have chosen DOWN. The climb's decks are railed all
+round, with rails too high to vault. A hang only goes up: letting go climbs,
+and a failed pull-down climbs into the guard's face rather than dropping you.
+
+- **Down, on the wings.** A cantilevered board runs off to the right. Every
+  deck on the way down walks you to an open edge, so there is always a way on.
   - A **Sky-Watcher** stands on her balcony, her cone looking *up* 50° across
     the pipe. She is blind behind and under her own deck. Ride the thermal off
-    the east wall round the rim, set down on the catwalk behind and above her,
-    and drop over its rail: an **aerial takedown**.
+    the east wall round the rim. Or set down on the catwalk behind and above
+    her: it walks you to a hatch over her shoulders, and through it you drop,
+    folded, into an **aerial takedown**.
   - Below her is a **laser grid**: eight beams from the core to the wall,
     turning. Dive between them.
   - Then comes a **Bridge Sweeper**'s bridge. The **vent fan** under it blows
-    anything with wings back up to bridge level until its **breaker**, on the
-    sweeper's balcony, is cut.
+    anything over the open pipe back up to just above bridge level. Over the
+    bridge and its balcony the decks take the blast, so fold there to set
+    down. The balcony walks you to the **breaker**; once it is cut, it walks
+    you off its north end.
   - Finish at the **CORE INTAKE** on the floor.
-- **Up, on the snap-hook.** A spur off to the left ends in a hook pad.
-  - Zip up the west wall to a quiet balcony. From its pad the only anchors in
-    reach are under the **Overlook Sentry**'s balcony. Her cone looks *down*
-    52°, and she is blind to the underside of her own lip. Hang there, pull in
-    tight, and a single swipe pulls her **over the rail**. Or climb up behind
-    her.
+- **Up, on the snap-hook.** A chain of pads, each with one anchor over it. The
+  flow walks you from wherever the line lands you to the next pad, and a tap
+  fires. A spur off to the left ends in the first pad.
+  - Zip up the west wall to a quiet balcony. Its pad's anchor is under the
+    **Overlook Sentry**'s balcony. Her cone looks *down* 52°, and she is blind
+    to the underside of her own lip. You arrive tucked in. Hold to stay
+    tucked; let go too long and you swing out into view. Hold and pull down,
+    and a single swipe pulls her **over the rail**. Or lift to climb up
+    behind her.
   - From her pad, hook the core collar. Cross a second sweeper's bridge to the
     **anchor-lock console**; it unlocks the crown anchor.
   - Finish at the **CORE CROWN** over the top of the core.
 - **Supplies.** Lure crates stand on three of the decks.
 - **Noise.** A landing faster than 13 m/s is heard, but a flared one isn't.
-- **Lockdown in the shaft.** No one comes down the pipe after you. Instead every
-  anchor is magnetised shut until no deck is still on the radio, and for at
-  least 10 s.
+- **Lockdown in the shaft.** No one comes down the pipe after you. The decks
+  are on alert until none is still on the radio, and for at least 10 s. The
+  anchors keep working, so a lockdown never leaves you stranded on a pad.
 
 Every deck works like a gallery: a flat layer with a slab under it. The slab is
 what blocks sight from above and below, so a balcony's blind spot is just its
@@ -234,24 +262,33 @@ SCRIPT=senses OUT=/tmp/senses godot --path . --fixed-fps 30 res://tools/stealth_
   pass must read `sees=0.00`), the noise radius on each floor, a lure pulling the
   sentry off its post, and the gallery camera with and without an EMP.
 - `shaft` — stills from every level of the shaft, in every movement mode.
+- `interchange` — out of the door five times. Each time the body must stop at
+  the brink and stay there. Then: drag down and lift (the wings open off the
+  board), drag up and lift (the hook locks at the spur pad), tap the UP panel,
+  tap the DOWN panel, and lift without a pick (nothing happens).
 - `descent` — the following checks in order:
-  1. Take off from the board, then measure level, dive and flare sink rates.
-  2. Fold onto the catwalk; the landing must be quiet.
-  3. Do the aerial takedown on the Sky-Watcher.
-  4. The fan must hold a fall above bridge level.
-  5. Cut the breaker.
-  6. Drop through the grid, then deliberately onto a beam.
-  7. Walk to the intake. Expect `goal=CORE INTAKE`.
+  1. Choose DOWN, then run off the board with the thumb up. It must glide.
+     Measure level, dive and flare sink rates.
+  2. Walk the catwalk to its hatch. The drop must home into the aerial
+     takedown on the Sky-Watcher; then walk off her balcony's gap.
+  3. The fan must hold a fall above bridge level. A fold over the bridge's
+     balcony must set down on it.
+  4. The balcony must walk to the breaker, then off its north end.
+  5. Drop through the grid, then deliberately onto a beam.
+  6. Walk to the intake. Expect `goal=CORE INTAKE`.
 - `watchers` — the pitched cones. A glide straight past the core must be
   spotted by the Sky-Watcher, while the rim route and a low pass must not be.
   An untucked hang must be seen by the Overlook Sentry and a tucked one must
   not. A hard landing must bring the Bridge Sweeper over.
-- `ascent` — the following checks in order:
-  1. Take the spur pad and the W1 rail.
-  2. Take the lip under the sentry, then the pull-down.
-  3. Hook the collar.
-  4. Use the console.
-  5. Reach the crown. Expect `goal=CORE CROWN`.
+- `ascent` — hands off but for the choice, a tap on each pad and the
+  pull-down. Choose UP, then the spur pad and the W1 rail, the lip under the
+  sentry and the pull-down, the collar, the console, and the crown. Expect
+  `goal=CORE CROWN`.
+- `routes` — the climb cannot become the descent. Steer hard at every edge of
+  every climb deck (and the interchange) in six directions, releasing to
+  vault every 40 frames. Expect `left the deck 0 times`. Then let go of a hang
+  (it must climb) and fail a pull-down (it must end on the deck). Last, every
+  descent deck must walk you off it.
 
 ### Milestones
 
@@ -263,6 +300,7 @@ SCRIPT=senses OUT=/tmp/senses godot --path . --fixed-fps 30 res://tools/stealth_
 | ✅ | **AI & lures** — three-tier guards and cameras, bouncing lures, micro-EMP, close shaves, Red Lockdown with blast doors and pursuers, checkpoints |
 | ✅ | **CQC bullet-time** — silent takedown (choke/drag, jog sweep), panic brawl (parry/strike/silence), body-anchored prompts, hit-stop, thud, punch |
 | ✅ | **The vertical shaft** (spec v1.1) — the pipe with tiered balconies, a laser grid and a vent fan. Glide, flare, dive, fold and land, with thermals. Snap-hook aim, zip, brake, hang, tuck and climb. Sky-Watcher and Overlook Sentry pitched cones, the aerial takedown and the pull-down, two exits |
+| ✅ | **The interchange** — stop at the shaft's door and choose UP or DOWN with the thumb, with the view hanging out over the well. The climb and the descent are kept apart. One anchor per pad, tap to fire. Every deck leads on, and a marker shows the next place to go |
 | ⬜ | Tuning on real phones (swipe thresholds and steering gain are desk-tuned) |
 | ⬜ | Bespoke CQC animations — fights are authored bone-delta poses over the clips |
 

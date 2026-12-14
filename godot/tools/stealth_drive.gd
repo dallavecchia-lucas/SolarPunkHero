@@ -627,6 +627,7 @@ func put(at: Vector2, y: float, heading: Vector2, mode: int = Infiltrator.Mode.G
 	game.cqc.abort()
 	Engine.time_scale = 1.0
 	game._end_lockdown(true)
+	game.choosing = false
 	place(at, heading)
 	var p: Infiltrator = game.player
 	p.feet_y = y
@@ -641,15 +642,23 @@ func put(at: Vector2, y: float, heading: Vector2, mode: int = Infiltrator.Mode.G
 	game._snap_camera()
 
 
+## Bring a guard back: one that is down, by preference (so two calls wake
+## both of a pair), else the first with that role, reset.
 func wake(role: String) -> Guard:
+	var pick: Guard = null
 	for g in game.guards:
-		if g.spec.get("role", "") == role and g.state == Guard.State.DOWN:
-			g.reset()
-			g.visible = true
-			g.cone.visible = true
-			g.cone.refresh_occluders()
-			return g
-	return null
+		if g.spec.get("role", "") == role:
+			if g.state == Guard.State.DOWN:
+				pick = g
+				break
+			if pick == null:
+				pick = g
+	if pick != null:
+		pick.reset()
+		pick.visible = true
+		pick.cone.visible = true
+		pick.cone.refresh_occluders()
+	return pick
 
 
 func anchor_of(deck: String, kind: String, out: Vector2) -> Dictionary:
@@ -674,27 +683,6 @@ func log_shaft(tag: String) -> void:
 ## Hold the thumb `v` (-1 up .. +1 down) off the mode's neutral point.
 func hold_vert(v: float, dx: float = 0.0) -> void:
 	move_to(Vector2(clampf(_at.x + dx, 10.0, 170.0), game.thumb._ref_y + v * StealthTuning.VERT_RANGE_PX))
-
-
-## Steer the aim onto an anchor by dragging, a step at a time.
-func pick(deck: String, kind: String, out: Vector2) -> bool:
-	var p: Infiltrator = game.player
-	for tries in 12:
-		if p.mode != Infiltrator.Mode.AIM:
-			return false
-		var want := -1
-		for i in p.aim_list.size():
-			var a: Dictionary = p.aim_list[i]["anchor"]
-			if a["deck"]["name"] == deck and a["kind"] == kind and a["out"] == out:
-				want = i
-		if want < 0:
-			return false
-		if want == p.aim_i:
-			return true
-		var dir := signf(want - p.aim_i)
-		await glide(_at + Vector2(dir * (StealthTuning.AIM_STEP_PX + 2.0), 0), 4)
-		await _wait(1)
-	return false
 
 
 func print_aim() -> void:
@@ -770,53 +758,101 @@ func _script_shaft() -> void:
 	log_shaft("s15_hang_out")
 
 
-## The descent, piece by piece: off the board, the wings, a fold onto a
-## catwalk, the aerial takedown, the fan, the breaker, the grid, the intake.
+## Walk out of the door and stop at the interchange; look up, look down;
+## then lift on each way in turn and see where it goes.
+func _script_interchange() -> void:
+	await _hook()
+	var sh: CoreShaft = game.level.shaft
+	var p: Infiltrator = game.player
+	quiet_guards()
+	lift()
+	await _wait(4)
+	for way in ["down", "up", "tap-up", "tap-down", "lift-neutral"]:
+		print("== out of the door, choosing ", way)
+		game._restart_at(CoreShaft.SKY)
+		game.screen = game.Screen.PLAY
+		p.running = true
+		var stopped := await until(func(): return game.choosing, 200)
+		print("  choosing=%s route='%s' at ab=(%.2f,%.2f)" % [str(stopped), sh.route,
+			p.pos.x - CoreShaft.CENTRE.x, p.pos.y - CoreShaft.CENTRE.y])
+		var at0 := p.pos
+		await _wait(45)
+		print("  still there after 1.5 s: moved %.2f m" % p.pos.distance_to(at0))
+		if way == "down":
+			shot("i0_choose")
+		match way:
+			"down", "up":
+				press(Vector2(90, 200))
+				await _wait(2)
+				var v := 0.7 if way == "down" else -0.7
+				await glide(Vector2(90, 200 + v * StealthTuning.VERT_RANGE_PX), 8)
+				await _wait(30)
+				print("  pick=%d look=%.2f" % [game._pick, game._look])
+				shot("i1_look_" + way)
+				lift()
+			"tap-up":
+				await tap(Vector2(90, 55))
+			"tap-down":
+				await tap(Vector2(90, 280))
+			"lift-neutral":
+				press(Vector2(90, 200))
+				await _wait(12)
+				lift()
+		await _wait(8)
+		print("  after: choosing=%s route='%s'" % [str(game.choosing), sh.route])
+		if way == "lift-neutral":
+			continue
+		var done := func(): return p.mode == Infiltrator.Mode.AIM if sh.route == "up" else p.airborne()
+		await until(done, 300)
+		log_shaft("  then")
+		await _wait(12)
+		shot("i2_after_" + way)
+
+
+## The descent, piece by piece: down at the interchange and off the board
+## with the wings opening on their own, a drop through the catwalk's hatch
+## onto the Sky-Watcher, the fan's blast, the bridge and its breaker and the
+## way off it, the grid, the intake.
 func _script_descent() -> void:
 	await _hook()
 	var sh: CoreShaft = game.level.shaft
 	var p: Infiltrator = game.player
-	print("== off the wing board with the thumb down")
-	put(S(1.5, 24), 0.0, Vector2(0, -1))
-	await regrip()
+	print("== down at the interchange, and off the board")
+	quiet_guards()
+	lift()
+	await _wait(4)
+	put(S(0, 24), 0.0, Vector2(0, -1))
+	await until(func(): return game.choosing, 200)
+	press(Vector2(90, 200))
+	await _wait(2)
+	await glide(Vector2(90, 230), 6)
+	await _wait(4)
+	lift()
 	record("d_takeoff", 6)
-	await chase(S(7, 0), 0.0, func(): return p.airborne(), 300)
-	log_shaft("takeoff")
+	await until(func(): return p.airborne(), 300)
+	log_shaft("takeoff (thumb up)")
 	for ph in [["level", 0.0], ["dive", -1.0], ["flare", 1.0]]:
 		var y0 := p.feet_y
+		if not game.thumb.down:
+			press(Vector2(90, 250))
+			await _wait(1)
+			game.thumb.recentre()
 		for k in 45:
 			hold_vert(ph[1])
 			await get_tree().process_frame
 		log_shaft("  %s (sank %.1f in 1.5s)" % [ph[0], y0 - p.feet_y])
 	stop()
 	shot("d_glide")
-	# a bank to the right, and the wall easing her round
-	for k in 60:
-		hold_vert(0.0, 1.5 if k < 20 else 0.0)
-		await get_tree().process_frame
-	log_shaft("after bank")
-	var r := (p.pos - CoreShaft.CENTRE).length()
-	print("  radius=%.1f (wall %.1f)" % [r, CoreShaft.R])
 
-	print("== fold onto the catwalk over the Sky-Watcher")
-	put(S(0, -19.5), -8.6, Vector2(0, -1), Infiltrator.Mode.GLIDE)
-	await regrip()
-	await _wait(10)
+	print("== the catwalk's hatch, onto the Sky-Watcher")
 	lift()
-	await until(func(): return p.mode == Infiltrator.Mode.GROUND, 90, "fold", 6)
-	log_shaft("on C1")
-	print("  noticed=", game.stats["noticed"], " deck=", sh.deck_at(p.pos, p.feet_y).get("name", "-"))
-
-	print("== aerial takedown")
+	await _wait(6)
 	var g := wake("SKY-WATCHER")
-	put(S(0, -22.4), -11.0, Vector2(0, 1))
-	await regrip()
+	put(S(3.5, -23.4), -11.0, Vector2(-1, 0))
 	record("d_aerial", 3)
-	await chase(S(0, -10), 0.6, func(): return p.blocked_ahead and p.speed > 0.4, 60)
-	log_shaft("at the rail")
-	lift()                           # release: over the rail, wings folded
-	var got := await until(func(): return game.cqc.active or p.mode == Infiltrator.Mode.GROUND and p.feet_y < -17.0,
-		120, "drop", 3)
+	await until(func(): return p.airborne(), 120, "walk", 10)
+	log_shaft("off the hatch")
+	await until(func(): return game.cqc.active or p.mode == Infiltrator.Mode.GROUND, 120, "drop", 3)
 	print("  engaged=", game.cqc.active, " kind=", game.cqc.kind, " guard state=", g.state)
 	await _wait(4)
 	shot("d_aerial_intro")
@@ -825,24 +861,41 @@ func _script_descent() -> void:
 	log_shaft("after aerial")
 	print("  guard state=", g.state, " takedowns=", game.stats["takedowns"], " y=", p.feet_y)
 	await _wait(20)
+	print("  then on SW1, walking off the gap:")
+	await until(func(): return p.airborne(), 200, "walk", 30)
+	log_shaft("  off SW1")
 	shot("d_aerial_after")
 
-	print("== the fan")
+	print("== the fan: blown back up, and set down over the bridge")
 	quiet_guards()
-	lift()
-	await _wait(6)
 	put(S(10, 12), -33.0, Vector2(0, -1), Infiltrator.Mode.FALL)
 	record("d_fan", 6)
-	await until(func(): return false, 150, "fan", 15)
+	var low := 0.0
+	for f in 150:
+		await get_tree().process_frame
+		low = minf(low, p.feet_y)
+		if f % 30 == 29:
+			log_shaft("  fan")
 	stop()
-	print("  fan on=", sh.fan["on"], " lowest reached should stay above ", CoreShaft.FAN_Y)
+	print("  lowest=%.1f (fan at %.0f, bridge at -34)" % [low, CoreShaft.FAN_Y])
 	shot("d_fan")
+	put(S(20, -6), -31.0, Vector2(0, 1), Infiltrator.Mode.GLIDE)
+	var e3r: Rect2 = sh._named("E3")["rect"]
+	await until(func(): return e3r.grow(-1.0).has_point(p.pos), 60)
+	log_shaft("over E3")
+	press(Vector2(90, 250))
+	await _wait(8)
+	lift()
+	await until(func(): return p.mode == Infiltrator.Mode.GROUND, 90, "fold", 10)
+	log_shaft("set down")
+	print("  deck=", sh.deck_at(p.pos, p.feet_y).get("name", "-"))
 
-	print("== the breaker")
+	print("== the breaker, and the way off the balcony")
 	put(S(18, 0), -34.0, Vector2(1, 0))
-	await regrip()
-	await chase(S(22.4, 3.0), 0.0, func(): return not sh.fan["on"], 240)
+	await until(func(): return not sh.fan["on"], 240, "to breaker", 30)
 	print("  fan on=", sh.fan["on"])
+	await until(func(): return p.airborne(), 240, "to the edge", 30)
+	log_shaft("off E3")
 	await _wait(100)
 	print("  spin=%.2f" % sh.fan["spin"])
 	shot("d_breaker")
@@ -862,13 +915,11 @@ func _script_descent() -> void:
 			trips += 1
 		game._end_lockdown(true)
 	print("  dropped through the grid 8 times, tripped ", trips)
-	# and once straight onto a beam
 	for l in game.level.lasers:
 		l["cooldown"] = 0.0
 	var beam: Dictionary = sh.grid["lasers"][0]
 	var on := (beam["a"] as Vector2).lerp(beam["b"], 0.5)
 	var before_hit: int = game.stats["noticed"]
-	print("  laser_hit right now: ", game.level.laser_hit(on, -25.95, 0.7) != null)
 	put(on, -25.95, Vector2(0, -1), Infiltrator.Mode.FALL)
 	await until(func(): return p.feet_y < -27.0, 60)
 	print("  dropped onto a beam: tripped=", game.stats["noticed"] > before_hit, " lockdown=", game.lockdown)
@@ -876,11 +927,10 @@ func _script_descent() -> void:
 
 	print("== down to the intake")
 	quiet_guards()
-	game._end_lockdown(true)
+	sh.choose("down")
 	put(S(16, 10), -40.0, Vector2(0, 1), Infiltrator.Mode.FALL)
 	await until(func(): return p.mode == Infiltrator.Mode.GROUND, 90)
 	log_shaft("on the floor")
-	await regrip()
 	record("d_intake", 6)
 	await until(func(): return game.screen == game.Screen.COMPLETE, 400, "walk", 30)
 	stop()
@@ -889,41 +939,46 @@ func _script_descent() -> void:
 	shot("d_complete")
 
 
-## The ascent: the spur pad, the rail on W1, the lip under the Overlook
-## Sentry, the pull-down, the collar, the console and the crown.
+## The ascent, hands off: up at the interchange, then nothing but a tap on
+## each pad and a lift under the lip — the flows walk the rest.
 func _script_ascent() -> void:
 	await _hook()
 	var sh: CoreShaft = game.level.shaft
 	var p: Infiltrator = game.player
-	print("== west at the fork, onto the spur pad")
+	lift()
+	await _wait(4)
+	print("== up at the interchange")
 	put(S(0, 24), 0.0, Vector2(0, -1))
-	await regrip()
-	await chase(S(-10.75, 20.0), 0.0, func(): return p.mode == Infiltrator.Mode.AIM, 300)
+	await until(func(): return game.choosing, 200)
+	press(Vector2(90, 200))
+	await _wait(2)
+	await glide(Vector2(90, 170), 6)
+	await _wait(4)
+	lift()
+	await until(func(): return p.mode == Infiltrator.Mode.AIM, 300, "walk", 30)
 	log_shaft("aiming")
 	print_aim()
 	shot("a_aim_spur")
-	print("  pick W1 rail: ", await pick("W1", "rail", Vector2(1, 0)))
-	lift()
+	await tap(Vector2(90, 250))
 	await until(func(): return p.mode == Infiltrator.Mode.ZIP, 30)
 	await _wait(10)
 	shot("a_zip")
 	await until(func(): return p.mode == Infiltrator.Mode.GROUND, 200, "zip", 15)
 	log_shaft("on W1")
 
-	print("== to the W1 pad, hook the lip under the Overlook Sentry")
+	print("== W1 pad: the lip under the Overlook Sentry")
 	var g := wake("OVERLOOK SENTRY")
-	await regrip()
-	await chase(S(-22.0, 4.6), 0.0, func(): return p.mode == Infiltrator.Mode.AIM, 300)
+	await until(func(): return p.mode == Infiltrator.Mode.AIM, 300, "walk", 30)
 	log_shaft("aiming")
 	print_aim()
-	print("  pick N2 e lip: ", await pick("N2", "lip", Vector2(1, 0)))
 	shot("a_aim_lip")
-	lift()
+	await tap(Vector2(90, 250))
 	record("a_lip", 4)
 	await until(func(): return p.mode == Infiltrator.Mode.HANG, 200, "zip", 10)
 	log_shaft("hanging")
 	_guard_line("  sentry", g)
-	await grip()
+	press(Vector2(90, 250))
+	await _wait(2)
 	game.thumb.recentre()
 	for k in 40:
 		hold_vert(1.0)
@@ -931,7 +986,6 @@ func _script_ascent() -> void:
 		if game.cqc.active:
 			break
 	log_shaft("tucked")
-	_guard_line("  sentry", g)
 	print("  pull-down engaged=", game.cqc.active, " kind=", game.cqc.kind)
 	await _wait(3)
 	shot("a_pull_intro")
@@ -946,18 +1000,15 @@ func _script_ascent() -> void:
 
 	print("== N2 pad, the collar rail")
 	quiet_guards()
-	await regrip()
-	await chase(S(-22.6, -9.4), 0.0, func(): return p.mode == Infiltrator.Mode.AIM, 300)
+	lift()
+	await until(func(): return p.mode == Infiltrator.Mode.AIM, 300, "walk", 30)
 	log_shaft("aiming")
 	print_aim()
-	print("  pick K2 rail: ", await pick("K2", "rail", Vector2(-1, 0)))
-	await _wait(10)
-	lift()
-	await until(func(): return p.mode == Infiltrator.Mode.GROUND, 300, "zip", 20)
+	await tap(Vector2(90, 250))
+	await until(func(): return p.mode == Infiltrator.Mode.GROUND and p.feet_y > 26.0, 300, "zip", 20)
 	log_shaft("on K2")
 
 	print("== across the bridge to the console, and the crown")
-	await regrip()
 	record("a_console", 8)
 	await until(func(): return p.mode == Infiltrator.Mode.AIM, 600, "walk", 60)
 	log_shaft("aiming")
@@ -965,15 +1016,114 @@ func _script_ascent() -> void:
 	print_aim()
 	stop()
 	shot("a_aim_crown")
-	await _wait(10)
-	lift()
+	await tap(Vector2(90, 250))
 	await until(func(): return p.mode == Infiltrator.Mode.GROUND and p.feet_y > 40.0, 300, "zip", 20)
 	log_shaft("on the crown")
-	await regrip()
 	await until(func(): return game.screen == game.Screen.COMPLETE, 400, "walk", 30)
 	print("  screen=", game.screen, " goal=", game.goal_name)
 	await _wait(20)
 	shot("a_complete")
+
+
+## The climb cannot turn into the descent: push at every edge of every climb
+## deck, vault at its rails, let go of a hang, fail a pull-down.
+func _script_routes() -> void:
+	await _hook()
+	var sh: CoreShaft = game.level.shaft
+	var p: Infiltrator = game.player
+	quiet_guards()
+	lift()
+	await _wait(4)
+	sh.choose("up")
+	var fell := 0
+	var tries := 0
+	for name in ["J0", "SPUR", "W1", "N2", "K2", "B4", "E3U"]:
+		var d := sh._named(name)
+		var r: Rect2 = d["rect"]
+		var y: float = d["y"]
+		var c := r.get_center()
+		for dir in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1), Vector2(0.7, 0.7), Vector2(-0.7, 0.7)]:
+			put(c, y, dir)
+			p.running = true
+			press(Vector2(90, 250))
+			await _wait(1)
+			var ok := true
+			for f in 150:
+				# steer hard the way we want to go, against the flow
+				var side: float = (dir as Vector2).dot(p.right())
+				move_to(Vector2(clampf(_at.x + side * 6.0, 2.0, 178.0), 250))
+				p.heading = dir
+				await get_tree().process_frame
+				if f % 40 == 39:
+					lift()          # and a release, to vault whatever is there
+					await _wait(6)
+					press(Vector2(90, 250))
+				if p.airborne() or p.feet_y < y - 0.5:
+					ok = false
+					break
+			lift()
+			await _wait(2)
+			tries += 1
+			if not ok:
+				fell += 1
+				log_shaft("  FELL OFF %s heading %s" % [name, str(dir)])
+	print("  pushed off climb decks %d times, left the deck %d times" % [tries, fell])
+
+	print("== the crown (its centre is the goal)")
+	put(S(7, -7), 43.0, Vector2(1, 0))
+	await until(func(): return p.airborne() or game.screen == game.Screen.COMPLETE, 300)
+	print("  left it=%s screen=%d goal=%s" % [str(p.airborne()), game.screen, game.goal_name])
+	game.screen = game.Screen.PLAY
+	game.player.running = true
+	game._swallow_tap = false
+
+	print("== let go of a hang")
+	var lip := anchor_of("N2", "lip", Vector2(1, 0))
+	put(S(-20, 0), 9.0, Vector2(0, -1))
+	p.anchor = lip
+	p.mode = Infiltrator.Mode.HANG
+	p.hang_t = 0.0
+	p.tight = 1.0
+	await _wait(10)
+	press(Vector2(90, 250))
+	await _wait(10)
+	lift()
+	await until(func(): return p.mode == Infiltrator.Mode.GROUND, 60)
+	log_shaft("  after letting go")
+	print("  deck=", sh.deck_at(p.pos, p.feet_y).get("name", "-"))
+
+	print("== a pull-down that fails")
+	var g := wake("OVERLOOK SENTRY")
+	put(S(-20, 0), 9.0, Vector2(0, -1))
+	p.anchor = lip
+	p.mode = Infiltrator.Mode.HANG
+	p.hang_t = 0.0
+	p.tight = 1.0
+	press(Vector2(90, 250))
+	await _wait(2)
+	game.thumb.recentre()
+	for k in 40:
+		hold_vert(1.0)
+		await get_tree().process_frame
+		if game.cqc.active:
+			break
+	print("  engaged=", game.cqc.active)
+	await fight("PULL", [0, 1, 2])
+	await until(func(): return p.mode == Infiltrator.Mode.GROUND and not game.cqc.active, 120)
+	log_shaft("  after the failed pull")
+	print("  deck=", sh.deck_at(p.pos, p.feet_y).get("name", "-"), " sentry state=", g.state)
+
+	print("== the descent's decks all lead off")
+	quiet_guards()
+	sh.choose("down")
+	for spec in [["C1", S(4, -23.5)], ["SW1", S(-5, -20)], ["SW1", S(5, -23)], ["D1", S(-24, 0)],
+			["D2", S(4, 24)], ["B3", S(8, 0)], ["E3", S(24, -5)]]:
+		var d := sh._named(spec[0])
+		put(spec[1], d["y"], Vector2(0, 1))
+		var off := await until(func(): return p.airborne() or not game.cqc.active and game.cqc.kind == "aerial" and p.feet_y < float(d["y"]) - 1.0, 450)
+		print("  %s from %s: left it=%s mode=%s (zone used: breaker=%s)" % [spec[0],
+			str(spec[1] - CoreShaft.CENTRE), str(off), Infiltrator.Mode.keys()[p.mode],
+			str(sh.zone_of("breaker")["used"])])
 
 
 ## The pitched cones: what the Sky-Watcher sees of a glider, what the

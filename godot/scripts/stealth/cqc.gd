@@ -470,10 +470,9 @@ func _close() -> void:
 	cooldown = 0.7
 	player.clear_overlay(0.3)
 	if kind == "pulldown":
-		if _result == "pull_failed":
-			player.drop()
-		else:
-			player.climb()
+		# either way it ends on the deck: over the rail behind her, or up
+		# into her face if she braced — never back down the pipe
+		player.climb()
 	if guard.state == Guard.State.BRAWL:
 		guard.state = Guard.State.SUSPICIOUS
 		guard.suspicious_t = 4.0

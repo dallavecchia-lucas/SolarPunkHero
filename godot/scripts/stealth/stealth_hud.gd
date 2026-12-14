@@ -77,6 +77,10 @@ func _draw_hud() -> void:
 	var surf: Dictionary = data.get("surface", {})
 	if not surf.is_empty():
 		_text(surf["at"] + Vector2(0, 14), surf["label"], 7, surf["color"])
+	# the next place to make for in the shaft
+	var nx: Dictionary = data.get("next", {})
+	if not nx.is_empty():
+		_next_marker(nx, size)
 	# the snap-hook's targets: a pip on each, brackets on the marked one
 	for m in data.get("aim", []):
 		var at: Vector2 = m["at"]
@@ -121,6 +125,11 @@ func _draw_hud() -> void:
 	var alt: String = data.get("alt", "")
 	if alt != "":
 		_text(Vector2(w - 64, 30), alt, 7, Color(1, 1, 1, 0.7), HORIZONTAL_ALIGNMENT_RIGHT, 60)
+
+	# --- the shaft's interchange: the two ways -----------------------------
+	var choice: Dictionary = data.get("choice", {})
+	if not choice.is_empty():
+		_choice(choice, size)
 
 	# --- what the thumb does now: above the thumb's half of the screen -------
 	var hint: Dictionary = data.get("hint", {})
@@ -209,6 +218,88 @@ func _draw_hud() -> void:
 				sy += 12
 			var a := 0.5 + 0.5 * sin(_clock * 4.0)
 			_text(Vector2(cx, sy + 18), "TOUCH TO RUN IT AGAIN", 8, Color(1, 1, 1, a))
+
+
+## The interchange: UP across the top, DOWN across the bottom, the one the
+## thumb has picked lit and boxed, and what to do in between.
+func _choice(ch: Dictionary, size: Vector2) -> void:
+	var w := size.x
+	var h := size.y
+	var pick: int = ch["pick"]
+	_way(Rect2(8, 36, w - 16, 46), true, pick, Color8(255, 210, 90), "UP", "SNAP-HOOK",
+		"CLIMB TO THE CORE CROWN")
+	_way(Rect2(8, h * 0.74, w - 16, 46), false, pick, Color8(120, 255, 200), "DOWN", "WINGS",
+		"GLIDE TO THE CORE INTAKE")
+	var a := 0.6 + 0.4 * sin(_clock * 4.0)
+	var y := 96.0
+	match pick:
+		-1:
+			_text(Vector2(w * 0.5, y), "LIFT TO GO UP", 9, Color(1, 0.83, 0.36, a))
+		1:
+			_text(Vector2(w * 0.5, h * 0.74 - 8.0), "LIFT TO GO DOWN", 9, Color(0.5, 1, 0.8, a))
+		_:
+			_text(Vector2(w * 0.5, y), "THE INTERCHANGE", 9, Color(1, 1, 1, 0.95))
+			_text(Vector2(w * 0.5, y + 10), "DRAG UP OR DOWN TO LOOK AND PICK", 6, Color(1, 1, 1, 0.85))
+			_text(Vector2(w * 0.5, y + 18), "THEN LIFT  -  OR TAP A WAY", 6, Color(1, 1, 1, 0.85))
+
+
+func _way(r: Rect2, up: bool, pick: int, col: Color, word: String, tool: String, line: String) -> void:
+	var mine := (pick == -1) if up else (pick == 1)
+	var other := pick != 0 and not mine
+	var c := col
+	c.a = 1.0 if mine else (0.35 if other else 0.75)
+	_canvas.draw_rect(r, Color(0, 0, 0, 0.55 if mine else 0.4))
+	if mine:
+		var pulse := 1.0 + 0.6 * (0.5 + 0.5 * sin(_clock * 8.0))
+		_canvas.draw_rect(r, c, false, pulse)
+	else:
+		_canvas.draw_rect(r, Color(c.r, c.g, c.b, c.a * 0.4), false, 1.0)
+	# the arrow, pointing the way
+	var ax := r.position.x + 18.0
+	var ay := r.get_center().y
+	var tip := Vector2(ax, ay - 10.0) if up else Vector2(ax, ay + 10.0)
+	var base := ay + 7.0 if up else ay - 7.0
+	_canvas.draw_colored_polygon(PackedVector2Array([tip, Vector2(ax - 9.0, base), Vector2(ax + 9.0, base)]), c)
+	var tx := r.position.x + 36.0
+	_text(Vector2(tx, r.position.y + 17), word, 14, c, HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 40)
+	var sub := c
+	sub.a *= 0.9
+	_text(Vector2(tx, r.position.y + 29), tool, 8, sub, HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 40)
+	sub.a *= 0.8
+	_text(Vector2(tx, r.position.y + 39), line, 6, sub, HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 40)
+
+
+## Where to make for next: a diamond on it with its name and how far, pinned
+## to the edge of the frame (pointing at it) when it is out of view.
+func _next_marker(m: Dictionary, size: Vector2) -> void:
+	var at: Vector2 = m["at"]
+	var col: Color = m["color"]
+	var margin := 12.0
+	var front: bool = m.get("front", true)
+	var inside := front and at.x > margin and at.x < size.x - margin and at.y > 40 and at.y < size.y * 0.72
+	var pulse := 0.65 + 0.35 * sin(_clock * 5.0)
+	col.a = pulse
+	if not inside:
+		var c := Vector2(size.x * 0.5, size.y * 0.42)
+		var d := at - c
+		if not front:
+			d = -d
+		if d.length() < 0.01:
+			return
+		var k := minf((size.x * 0.5 - margin) / maxf(absf(d.x), 0.01),
+			((size.y * 0.3 if d.y > 0.0 else size.y * 0.42 - 42.0)) / maxf(absf(d.y), 0.01))
+		at = c + d * k
+		var dir := d.normalized()
+		var tip := at + dir * 7.0
+		var side := Vector2(-dir.y, dir.x) * 4.5
+		_canvas.draw_colored_polygon(PackedVector2Array([tip, at + side, at - side]), col)
+		at -= dir * 10.0
+	else:
+		_diamond(at, 5.0 + 1.5 * pulse, col, false)
+		_diamond(at, 2.0, col, true)
+	var label: String = m["label"]
+	_text(at + Vector2(0, -9), label, 7, col)
+	_text(at + Vector2(0, 16), "%d M" % int(m["dist"]), 6, Color(col.r, col.g, col.b, col.a * 0.8))
 
 
 func _diamond(c: Vector2, r: float, col: Color, filled: bool) -> void:
