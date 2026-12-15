@@ -487,7 +487,7 @@ func _tuck_spot() -> Vector2:
 	var best := guard.pos
 	var best_d := 3.2
 	for b in level.boxes:
-		if b["kind"] in ["door", "wall", "deck", "core"] or b["open"] or not b["see"]:
+		if b["kind"] in ["door", "wall", "deck", "column"] or b["open"] or not b["see"]:
 			continue
 		if float(b["y1"]) < guard.y + 0.3 or float(b["y0"]) > guard.y + 1.8:
 			continue

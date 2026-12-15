@@ -187,6 +187,8 @@ func _ready() -> void:
 				var reach := _range() * StealthTuning.SUSPICIOUS_RANGE_MULT
 				var far := fy + EYE + sin(deg_to_rad(p)) * reach
 				cone.occ_band = Vector2(minf(fy, far) - 2.0, maxf(fy + EYE, far) + 2.0)
+				if spec.has("y_clip"):
+					cone.set_y_clip(spec["y_clip"])
 	reset()
 
 

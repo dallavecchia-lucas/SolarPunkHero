@@ -14,8 +14,20 @@ uniform vec4 alert_color : source_color = vec4(1.0, 0.30, 0.22, 1.0);
 uniform float alert = 0.0;          // 0 unaware .. 1 spotted
 uniform float length_m = 13.0;
 uniform float fade = 0.30;          // overall strength
+// world heights the volume is cut off outside of: a watcher on a deck in a pipe
+// sees only that pipe, so its light stops where the pipe does
+uniform vec2 y_clip = vec2(-100000.0, 100000.0);
+
+varying float world_y;
+
+void vertex() {
+	world_y = (MODEL_MATRIX * vec4(VERTEX, 1.0)).y;
+}
 
 void fragment() {
+	if (world_y < y_clip.x || world_y > y_clip.y) {
+		discard;
+	}
 	// UV.y runs 0 at the apex to 1 at the mouth on a Godot cylinder/cone
 	float along = clamp(UV.y, 0.0, 1.0);
 

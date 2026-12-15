@@ -15,10 +15,17 @@ extends Node3D
 ##                  guards) or along the conveyor bay (a pacer, loud floors)
 ##   FOUNDRY        glowing grates over the pits, steam vents to hide behind,
 ##                  a tripwire, a pacer and a camera on the quiet lane
-##   CORE ATRIUM    planters and trees round a feed column, a guard on a loop
-##                  and one on the far door
-##   CORE SHAFT     the vertical set-piece (CoreShaft): wings down, or the
-##                  snap-hook up
+##   ATRIUM         planters and trees round a feed column, a guard on a loop
+##                  and one watching the way out — which is the whole end of
+##                  the hall, open onto
+##   INTERSECTION   the runner's own (Hub): a 60 m chamber, a well through its
+##                  floor and roof, four doorways. Through the well (WellShaft):
+##                  wings down, or the snap-hook up. Through the doorways, three
+##                  more halls:
+##   FURNACE HALL   west: furnaces and steam, a pacer, a camera
+##   SERVICE HALL   north: tripwires and a camera among the containers, a sentry
+##   CRYO HALL      east: a gallery ramp over a floor two pacers walk
+##                  ...and every way ends at the next intersection.
 ##
 ## Everything solid is an axis-aligned box with a bottom and a top — walls,
 ## columns, crates, wagons, machinery, doors. That one shape answers all four
@@ -69,7 +76,22 @@ var cameras: Array = []
 var lights: Array = []
 var goals: Array = []            ## {rect, y, name}: stand in one to finish
 var core_pos := Vector3.ZERO
-var shaft: CoreShaft
+var shaft: WellShaft
+var hub: Hub                     ## the intersection at the end of the atrium
+var hub2: Hub                    ## the next one: wherever the way you took leads
+var next_face := -1              ## the face of `hub` that `hub2` stands beyond, or -1
+
+## Each face of the intersection, as a way out of it: what it is called, the
+## palette it wears, and the section a hall behind it is.
+const BRANCH_LEN := 54.0
+const EXITS := {
+	0: {"label": "NORTH", "name": "SERVICE HALL", "variant": 0, "section": 6},
+	1: {"label": "SOUTH", "name": "ATRIUM", "variant": 3, "section": 3},
+	2: {"label": "WEST", "name": "FURNACE HALL", "variant": 1, "section": 5},
+	3: {"label": "EAST", "name": "CRYO HALL", "variant": 2, "section": 7},
+	4: {"label": "UP", "name": "SNAP-HOOK CLIMB", "variant": 2, "section": 4},
+	5: {"label": "DOWN", "name": "WINGS DESCENT", "variant": 1, "section": 4},
+}
 
 var _h: Dictionary = {}          ## the hall being authored
 var _kit: HallKit
@@ -540,10 +562,14 @@ func _author() -> void:
 	_hall_intake()
 	_hall_machine_floor()
 	_hall_foundry()
-	_hall_core()
+	_hall_atrium()
 	_wire()
-	shaft = CoreShaft.new()
+	shaft = WellShaft.new()
 	shaft.author(self)
+	_hub_walls()
+	_hall_furnace()
+	_hall_service()
+	_hall_cryo()
 
 
 ## 1. INTAKE — the loading end. Learn the hop on the tripwire, then cross a
@@ -741,24 +767,25 @@ func _hall_foundry() -> void:
 	_stack(10.5, 72.0)
 	_door(_wr(-5.0, 5.0, 81.0, 82.0), 2)
 	_sign("FOUNDRY  C", 0.0, 9.0, 0.06, _wd(0, 1), Color8(255, 160, 90), 128)
-	_sign("CORE >>", 0.0, 8.4, 80.94, _wd(0, -1), Color8(120, 255, 190))
+	_sign("ATRIUM >>", 0.0, 8.4, 80.94, _wd(0, -1), Color8(120, 255, 190))
 	_flow_dir(_wr(-14, 14, -1.2, 81), _wd(0, 1))
 	peeks.append({"rect": _wr(-9, 9, 70, 81), "point": _w(0, 96)})
 
 
-## 4. CORE ATRIUM — the plant has grown back over it. Planters and trees for
-## cover, one guard walking a loop round the feed column and one on the door
-## to the shaft.
-func _hall_core() -> void:
+## 4. ATRIUM — the plant has grown back over it. Planters and trees for
+## cover, one guard walking a loop round the feed column and one watching the
+## way out. There is no door at the end: the whole end of the hall is the
+## intersection's south doorway, 28 m by 19, and the run goes straight in.
+func _hall_atrium() -> void:
 	# the two trees have grown up through the low gallery, which is gone there
-	_begin_hall("CORE ATRIUM", 3, Vector2(127, -218), Vector2(0, -1), 36.0,
+	_begin_hall("ATRIUM", 3, Vector2(127, -218), Vector2(0, -1), 36.0,
 		[{"side": "start", "a": -5.0, "b": 5.0, "h": DOOR_H},
-		{"side": "end", "a": -5.0, "b": 5.0, "h": DOOR_H}],
+		{"side": "end", "a": -HallKit.HW, "b": HallKit.HW, "h": HallKit.CEIL}],
 		[{"side": -1.0, "level": 0, "v0": 9.0, "v1": 18.0},
 		{"side": 1.0, "level": 0, "v0": 18.0, "v1": 27.0}])
 	_hall_lamps(Color8(200, 255, 170))
 	core_pos = _w3(0.0, 0.0, 19.0)
-	_hb(-3.4, 3.4, 15.6, 22.4, 12.0, "core")
+	_hb(-3.4, 3.4, 15.6, 22.4, 12.0, "column")
 	_planter(-8.5, 7.5, 2.6, 1.6)
 	_planter(8.5, 9.0, 2.0, 2.0)
 	_planter(-9.5, 27.0, 2.0, 2.6)
@@ -776,13 +803,111 @@ func _hall_core() -> void:
 		"loop": true})
 	guards.append({"pos": _w(0.0, 33.2), "facing": _wd(0, -1), "kind": "sweep",
 		"sweep": 50.0, "section": 3})
-	_door(_wr(-5.0, 5.0, 36.0, 37.0), 3)
-	_sign("CORE ATRIUM", 0.0, 9.0, 0.06, _wd(0, 1), Color8(120, 255, 190), 128)
-	_sign("CORE SHAFT - UP OR DOWN", 0.0, 8.4, 35.94, _wd(0, -1), Color8(120, 255, 190))
+	_sign("ATRIUM", 0.0, 9.0, 0.06, _wd(0, 1), Color8(120, 255, 190), 128)
 	_flow_dir(_wr(-14, 14, -1.2, 9), _wd(0, 1))
 	_flow_fork(_wr(-14, 14, 9, 16), _w(-8.0, 19.0), _w(8.0, 19.0))
 	_flow_dir(_wr(-14, 14, 16, 24), _wd(0, 1))
-	_flow_to(_wr(-14, 14, 24, 36), _w(0.0, 38.0))
+	_flow_to(_wr(-14, 14, 24, 37), _w(0.0, 52.0))
+
+
+## The intersection's walls, for collision: four sides, each cut by its
+## doorway. The chamber is the Hub's own geometry; this is only what stops a
+## body walking through it.
+func _hub_walls() -> void:
+	var c := WellShaft.CENTRE
+	var h := Hub.HALF
+	var d := Hub.DOOR_W
+	for s in [-1.0, 1.0]:
+		for span in [[-h - 1.0, -d], [d, h + 1.0]]:
+			_box_r(_r(c.x + s * h, c.x + s * (h + 1.0), c.y + span[0], c.y + span[1]), 0.0, Hub.CEILING, "wall")
+			_box_r(_r(c.x + span[0], c.x + span[1], c.y + s * h, c.y + s * (h + 1.0)), 0.0, Hub.CEILING, "wall")
+
+
+## A hall out of the intersection, through `face`'s doorway, BRANCH_LEN long
+## and open full width at both ends: the intersection behind, the next one
+## ahead. Returns nothing; the caller dresses it.
+func _begin_branch(name: String, face: int) -> void:
+	var dir3: Vector3 = Hub.FACES[face]["dir"]
+	var dir := Vector2(dir3.x, dir3.z)
+	var info: Dictionary = EXITS[face]
+	var open := [{"side": "start", "a": -HallKit.HW, "b": HallKit.HW, "h": HallKit.CEIL},
+		{"side": "end", "a": -HallKit.HW, "b": HallKit.HW, "h": HallKit.CEIL}]
+	_begin_hall(name, int(info["variant"]), WellShaft.CENTRE + dir * Hub.HALF, dir, BRANCH_LEN, open)
+	_flow_dir(_wr(-14, 14, -1.2, BRANCH_LEN + 1.2), _wd(0, 1))
+	sections.append({"name": name, "spawn": _w(0, 3.0), "heading": _wd(0, 1), "rect": _h["rect"],
+		"face": face})
+
+
+## 5. FURNACE HALL, west — the hot one. Furnaces along the walls and vents
+## to hide in the steam of, a pacer across the middle, and a camera watching
+## the far end.
+func _hall_furnace() -> void:
+	_begin_branch("FURNACE HALL", 2)
+	_hall_lamps(Color8(255, 160, 100))
+	_surface(_wr(-9.8, 9.8, 4, 50), "grate")
+	_furnace(-13.4, -8.6, 14.0, 23.0)
+	_furnace(8.6, 13.4, 30.0, 39.0)
+	for at in [Vector2(-3.0, 12.0), Vector2(4.0, 25.0), Vector2(-4.5, 39.0)]:
+		_vent(at.x, at.y, true)
+	_wagon(5.0, 7.9, 7.0, 17.0, true)
+	guards.append({"pos": _w(-8.0, 28.0), "kind": "patrol", "section": 5,
+		"route": [_w(-8.0, 28.0), _w(7.0, 28.0)], "wait": 1.2})
+	cameras.append({"pos": _w3(-12.62, 4.2, 47.0), "facing": _wd(0.6, -1), "sweep": 26.0,
+		"floor": 0.0, "section": 5})
+	_crate(-5.5, 33.5)
+	_crate(3.0, 43.5)
+	_stack(-9.5, 46.5)
+	_crate(10.0, 48.0)
+	_sign("FURNACE HALL", -13.9, 7.6, 6.0, _wd(1, 0), Color8(255, 160, 90), 96)
+
+
+## 6. SERVICE HALL, north — the tidy one, which is the trouble: tripwires
+## between the container stacks, a camera sweeping the aisle, and a sentry
+## looking back down it from the far end.
+func _hall_service() -> void:
+	_begin_branch("SERVICE HALL", 0)
+	_hall_lamps(Color8(255, 200, 140))
+	_container(-13.4, -7.4, 6.0, 8.5, 2)
+	_container(7.4, 13.4, 6.0, 8.5)
+	_laser(_w(-14.0, 15.0), _w(14.0, 15.0), 0.0, 0.1, 0.28, "ankle")
+	_container(-6.0, -3.5, 20.0, 32.0, 2)
+	_container(3.5, 6.0, 24.0, 36.0)
+	cameras.append({"pos": _w3(12.62, 4.2, 29.0), "facing": _wd(-1, 0.35), "sweep": 30.0,
+		"floor": 0.0, "section": 6})
+	_laser(_w(-14.0, 40.0), _w(-3.5, 40.0), 0.0, 0.1, 0.28, "ankle")
+	guards.append({"pos": _w(4.0, 46.0), "facing": _wd(0, -1), "kind": "sweep", "sweep": 40.0,
+		"section": 6})
+	_crate(-8.0, 44.0)
+	_crate(9.5, 41.0)
+	_stack(-11.5, 49.0)
+	_drum(11.0, 47.5)
+	_sign("SERVICE HALL", -13.9, 7.6, 6.0, _wd(1, 0), Color8(255, 210, 150), 96)
+
+
+## 7. CRYO HALL, east — two ways: up the ramp and along the gallery (a waist
+## laser to creep under), or across the floor, where meltwater is loud
+## underfoot and two pacers walk.
+func _hall_cryo() -> void:
+	_begin_branch("CRYO HALL", 3)
+	_hall_lamps(Color8(170, 215, 255))
+	_ramp(-14.0, -9.8, 6.0, 20.0, 0.0, GAL_Y, -9.8)
+	_walkway(-14.0, -9.8, 20.0, 38.0, GAL_Y, -9.8)
+	_ramp(-14.0, -9.8, 38.0, 50.0, GAL_Y, 0.0, -9.8)
+	_surface(_wr(-14.0, -9.8, 6.0, 50.0), "grate")
+	_laser(_w(-12.8, 29.0), _w(-9.8, 29.0), GAL_Y, 1.02, 1.18, "waist")
+	for k in 3:
+		var v0 := 20.0 + k * 6.0
+		_container(-9.7, -7.2, v0 + 0.05, v0 + 5.95, 1 + k % 2)
+	_surface(_wr(-6.0, 12.0, 16.0, 30.0), "water")
+	guards.append({"pos": _w(-3.5, 14.0), "kind": "patrol", "section": 7,
+		"route": [_w(-3.5, 14.0), _w(-3.5, 42.0)], "wait": 1.4})
+	guards.append({"pos": _w(8.5, 42.0), "kind": "patrol", "section": 7,
+		"route": [_w(8.5, 42.0), _w(8.5, 14.0)], "wait": 1.4})
+	_crate(2.5, 10.0)
+	_crate(11.0, 24.5)
+	_stack(4.0, 35.0)
+	_crate(-5.0, 47.0)
+	_sign("CRYO HALL", 13.9, 7.6, 6.0, _wd(-1, 0), Color8(170, 220, 255), 96)
 
 
 ## Routes for progress and for the pursuers, and the checkpoints.
@@ -894,7 +1019,7 @@ func section_at(p: Vector2) -> int:
 func cam_clamp(at: Vector3, around: Vector2) -> Vector3:
 	var p := Vector2(at.x, at.z)
 	var i := hall_at(p)
-	if i < 0 and in_shaft(around) and (in_shaft(p) or p.distance_to(CoreShaft.CENTRE) < CoreShaft.R + 4.0):
+	if i < 0 and in_shaft(around) and (in_shaft(p) or p.distance_to(WellShaft.CENTRE) < Hub.HALF + 4.0):
 		return shaft.cam_clamp(at)
 	if i < 0:
 		i = hall_at(around)
@@ -997,7 +1122,7 @@ static func segment_blocked(a: Vector3, b: Vector3, list: Array) -> bool:
 
 
 ## How far along a -> b (0..1) the segment first enters something big — a
-## container, the machine, the core. The chase camera is pulled in to there.
+## container, the machine, the column. The chase camera is pulled in to there.
 ## Columns and railings are left out: the camera swinging past a column is a
 ## flicker, being shoved in front of every one of them would be a stutter.
 func camera_block(a: Vector3, b: Vector3) -> float:
@@ -1203,7 +1328,8 @@ func _build() -> void:
 		var entry: Array = _parts[id]
 		HallKit.commit(self, entry[0], _mat(entry[1]))
 	_build_floors()
-	_build_core()
+	_build_column()
+	_build_hubs()
 	for d in doors:
 		_build_door(d)
 	for l in lasers:
@@ -1343,7 +1469,7 @@ func _sloped(st: SurfaceTool, h: Dictionary, lift: float) -> void:
 
 ## The atrium's feed column: light up to the roof, collared, with the mains
 ## running off it overhead.
-func _build_core() -> void:
+func _build_column() -> void:
 	var core := MeshInstance3D.new()
 	var mesh := CylinderMesh.new()
 	mesh.top_radius = 3.0
@@ -1452,6 +1578,97 @@ func _build_sign(s: Dictionary) -> void:
 	label.position = s["pos"]
 	label.rotation.y = atan2(face.x, face.y)
 	add_child(label)
+
+
+## The runner's intersection at the end of the atrium, exactly as the runner
+## builds it, and a second one for wherever the way you take leads.
+func _build_hubs() -> void:
+	hub = Hub.new()
+	hub.name = "Intersection"
+	add_child(hub)
+	hub.position = Vector3(WellShaft.CENTRE.x, 0.0, WellShaft.CENTRE.y)
+	hub.roll(1, 3)
+	set_exits()
+	hub2 = Hub.new()
+	hub2.name = "NextIntersection"
+	add_child(hub2)
+	hub2.visible = false
+
+
+## The intersection's ways out are the halls and pipes actually behind its
+## faces, not a roll of the dice.
+func set_exits() -> void:
+	for f in EXITS:
+		hub.exit_variants[f] = EXITS[f]["variant"]
+
+
+## {label, name, color} for a face of the intersection.
+func exit_info(face: int) -> Dictionary:
+	var info: Dictionary = EXITS[face].duplicate()
+	match face:
+		4:
+			info["color"] = Color8(255, 210, 90)
+		5:
+			info["color"] = Color8(120, 255, 200)
+		_:
+			info["color"] = (Tuning.VARIANTS[int(info["variant"])]["lamp"] as Color).lerp(Color.WHITE, 0.35)
+	return info
+
+
+## A point to pin a face's tag to: high in its doorway, or in the well.
+func exit_point(face: int) -> Vector3:
+	var c := hub.global_position
+	var dir: Vector3 = Hub.FACES[face]["dir"]
+	match face:
+		4:
+			return c + Vector3.UP * (Hub.CEILING + 4.0)
+		5:
+			return c + Vector3.DOWN * 6.0
+	return c + dir * (Hub.HALF + 2.0) + Vector3.UP * 9.0
+
+
+## Stand the next intersection beyond `face`: at the far end of the hall
+## through that doorway, on top of the pipe above, under the pipe below — and
+## open only the way in. -1 (or the atrium) puts it away.
+func place_next(face: int) -> void:
+	next_face = face
+	var c := hub.global_position
+	var far := Hub.HALF * 2.0 + BRANCH_LEN
+	var entry := -1
+	match face:
+		0:
+			hub2.position = c + Vector3(0, 0, -far)
+			entry = 1
+		2:
+			hub2.position = c + Vector3(-far, 0, 0)
+			entry = 3
+		3:
+			hub2.position = c + Vector3(far, 0, 0)
+			entry = 2
+		4:
+			hub2.position = c + Vector3(0, WellShaft.ROOF, 0)
+			entry = 5
+		5:
+			hub2.position = c + Vector3(0, WellShaft.BOTTOM - Hub.CEILING, 0)
+			entry = 4
+	if entry < 0:
+		next_face = -1
+		hub2.visible = false
+		return
+	hub2.visible = true
+	hub2.roll(entry, int(EXITS[face]["variant"]))
+	for f in 4:
+		hub2.set_sealed(f, f != entry)
+
+
+## The intersections a run can reach right now.
+func live_hubs() -> Array:
+	return [hub, hub2] if hub2 != null and hub2.visible else [hub]
+
+
+## The face a section's hall leaves the intersection by, or -1.
+func face_of_section(index: int) -> int:
+	return int(sections[index].get("face", -1)) if index >= 0 and index < sections.size() else -1
 
 
 # ---- live state -------------------------------------------------------------

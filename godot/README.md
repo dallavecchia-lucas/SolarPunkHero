@@ -36,38 +36,56 @@ where.
 | **Quick tap** | Throw a **lure**: a micro-EMP bolt that flies along your facing, bounces off walls (each bounce clanks — guards in range turn Amber and walk over to look) and blinds any camera it passes within 3.2 m of for 2 s. Three charges; one regenerates every 14 s, and a Silent Takedown or a Close Shave refunds one. |
 | **In CQC** | Trace the cyan vector drawn on the bodies, or tap the ringed weak point. |
 
-In the core shaft the same thumb flies and climbs. Up/down is read as a signed
+At the end of the halls is **the intersection**, the runner's own (`Hub`),
+crossed the runner's way:
+
+- **The run-in.** The last 12 m before its doorway the jog opens into a sprint
+  (the view widens with it). Creeping cancels the sprint.
+- **The somersault.** At the doorway she throws the runner's somersault: the
+  same pose tables (launch, tuck, open, ascend) and the same full turn about
+  the hips, driven by distance like the runner's vault. The speed and the world
+  wind down together over the last 9 m, into bullet time. She opens out
+  hanging over the middle of the well, and the camera swoops in behind her.
+- **The hover.** She hangs weightless with a slow drift, her body trailing the
+  turn. **Drag to look**, all the way round: along the halls through the
+  three other doorways, up the well, down it. Drag right to look right and
+  down to look down. Let go mid-swing and the look carries on and slows, the
+  way a body turning in the air does. Drags only look, so it can take as many
+  strokes as you like. Whatever way the look settles on **locks**: its label
+  comes up, and the next intersection is stood beyond it. The doorway she came
+  in by never locks.
+- **Tap to go.** A tap, or a still press let go, takes the locked way. A thumb
+  that was already down when she arrived takes nothing.
+  - **A hall:** the runner's dive back out through the doorway. She folds,
+    spears out, swings her legs under and lands running.
+  - **UP:** the hook flies from the air to the first anchor up the well.
+  - **DOWN:** she drops folded through the well, and the wings snap open once
+    she is clear of the chamber.
+
+The view opens out while she hangs (`HUB_FOV`). She sits further ahead and
+lower than in the runner, because the runner frames its hover for a landscape
+screen. On a phone held upright, the runner's numbers put her wings across
+every doorway. Nobody sees the crossing: from the somersault to the landing,
+she is out of every guard's and camera's reach.
+
+In the well the same thumb flies and climbs. Up/down is read as a signed
 offset from wherever the thumb was when the mode began, so a thumb that was
-pulled down to creep is not read as a flare the instant the wings open.
-
-Through the shaft's door is **the interchange**, the runner's crossing played
-in the shaft. The run winds down into slow motion over the last few metres of
-the ledge. At the railing she throws the runner's somersault out over the well,
-the world drops into bullet time, and she hangs there weightless and drifting
-while you look around:
-
-- **Drag up** and the view swings up the west wall onto the first hook anchor,
-  and her hook arm comes up.
-- **Drag down** and the view tips into the drop, and she leans into it.
-- **Drag sideways** to swing the view round her. It drifts back when you let go.
-
-The look follows the thumb on a spring, so it swings and settles like a body
-turning in the air. Drag far enough either way and that way lights up; lift to
-take it: the hook flies from the air to the anchor, or the wings snap open into
-the glide. You can also tap the UP or DOWN panel. Lift mid-somersault and the
-way is taken as she opens out. Lifting with nothing picked changes nothing:
-she stays hanging until you pick. (Walking round onto the spur or the board
-takes that way on foot.) From then on the two ways are separate places:
+pulled down to creep is not read as a flare the instant the wings open. From
+the hover on, the two ways are separate places:
 
 | | Wings (DOWN, the descent) | Snap-hook (UP, the ascent) |
 |---|---|---|
-| **Enter** | Pick DOWN in the leap, or walk off any open edge on the way down: the wings open on their own. The catwalk's hatch is the exception: through it you drop folded, onto the guard below | Pick UP in the leap: the hook flies to the first anchor. After that, step onto a striped hook pad (a gold light stands on each). The hook locks onto the pad's one anchor |
-| **Drag left/right** | Bank. The wall and the core ease you onto the tangent rather than into them | — |
+| **Enter** | Take DOWN in the hover, or walk off any open edge on the way down: the wings open on their own. The catwalk's hatch is the exception: through it you drop folded, onto the guard below | Take UP in the hover: the hook flies to the first anchor. After that, step onto a striped hook pad (a gold light stands on each). The hook locks onto the pad's one anchor |
+| **Drag left/right** | Bank. The pipe wall eases you onto the tangent rather than into it | — |
 | **Drag down** | Flare: slow, near-hover sink | Zipping: brake |
 | **Push up** | Tuck and dive, fast, between the grid's beams | Hanging: climb over the rail |
 | **Hold** | — | Hanging: stay tucked under the lip, out of sight. Hold and pull down with a guard over the lip: pull her over the rail |
 | **Release** | Fold the wings and drop. Landing auto-crouches; over a deck it is how you set down; over a guard it is an **Aerial Takedown** | On a pad: fire and zip. Hanging: climb over the rail, behind whoever is leaning on it |
 | **Quick tap** | A decoy fluttered down onto the deck below — or, inside a thermal, an **updraft** burst | On a pad: fire. Hanging: climb. Zipping: a **magnet lure** stuck to the far railing of the deck overhead, so whoever is up there walks away from your edge |
+
+Every way ends at **the next intersection**: down the well onto its roof, up
+the well through its floor, or along a hall to its doorway. You come into it
+the same way, somersault and all, and hanging over its well ends the run.
 
 A diamond marks where to go next, with its distance: the next hook pad, the
 console, the fan breaker, the goal. It is pinned to the edge
@@ -109,10 +127,19 @@ stays the deck and a ramp is climbed from its foot. Each hall is a checkpoint:
    loud; steam risers stand in it like pillars. A tripwire, a pacer walking the
    width under the crucible crane, a furnace, a slag wagon, a camera on the
    quiet rubber lane and a quench tank on the other side that is anything but.
-4. **CORE ATRIUM** (*overgrown*) — planters and trees round the core, vines
-   down the columns, a guard on a loop and one on the door. Its end wall is open:
-   the last door leads out onto a ledge in the **core shaft**.
-5. **CORE SHAFT** — below.
+4. **ATRIUM** (*overgrown*) — planters and trees round a feed column, vines
+   down the columns, a guard on a loop and one on the way out. Its whole end
+   is open, straight into the intersection's south doorway.
+5. **THE INTERSECTION** — the runner's chamber: 60 m square, 46 m to the roof,
+   a 17 m well through its floor and its roof. The well is the pipe below and
+   above it (next section). The three other doorways open onto three more
+   halls, each 54 m long and ending at the next intersection:
+   - **FURNACE HALL** (west) — furnaces, steam vents, a slag wagon on loud
+     grating, a pacer and a camera.
+   - **SERVICE HALL** (north) — ankle tripwires among the containers, a camera
+     and a sentry sweeping the far end.
+   - **CRYO HALL** (east) — a ramp up onto a gallery walkway over a floor that
+     two pacers walk, a waist laser, a leak.
 
 A **blast door** between halls stays open until a lockdown. The chase camera sits
 low enough that the frame reaches up past the galleries to the trusses, stays
@@ -120,60 +147,52 @@ out from under the galleries, and slides in rather than end up inside a
 container. A thumb held at the edge of the screen keeps steering that way — a
 hall is wider than a swipe.
 
-### The core shaft (spec §6–7)
+### The well (spec §6–7)
 
-`CoreShaft` builds the runner's shaft with a floor and a roof. It is a 52 m pipe,
-108 m tall, with the core running up its axis, crossed by bridges and ringed with
-storage balconies. The junction ledge where you come in is 50 m above the floor
-and 58 m under the roof glazing. It is **the interchange**, the runner's
-crossing: a slow-motion run-in, a somersault off the brink, and a weightless
-hold over the well while you choose (see above). Plates on the brink's rail
-read `UP: HOOK` (left) and `DOWN: WINGS` (right). A tall gold column of light
-stands through the anchor the hook flies to, and a green one falls off the end
-of the board along the glide's line.
-
-The leap reuses the runner's somersault: the same pose tables (launch, tuck,
-open), the same full turn about the hips with the same easing. It runs in
-real seconds (`LEAP_TIME`), so it lands crisply while the world slows around
-it. The run-in eases the world to `LEAP_APPROACH_SCALE` over the last
-`LEAP_SLOW_FROM` metres, the somersault takes it down to `BULLET_TIME`, and a
-pick brings it back to full speed over `LEAP_UNSLOW`.
+`WellShaft` builds the runner's shaft through the intersection: a 52 m pipe
+below the chamber's floor and above its roof. Bridges cross it and storage
+balconies ring it. Its bottom, 50 m down, is the next intersection's roof.
+Its top, 100 m up, is the next intersection's floor. You are never on foot at
+its mouth: the well is taken from the hover, and the chamber's floor stops at
+the rim.
 
 The two ways never cross. Only the descent's decks have edges you can step
-off, and only once you have chosen DOWN. The climb's decks are railed all
+off, and only once you have taken DOWN. The climb's decks are railed all
 round, with rails too high to vault. A hang only goes up: letting go climbs,
 and a failed pull-down climbs into the guard's face rather than dropping you.
 
-- **Down, on the wings.** A cantilevered board runs off to the right. Every
+- **Down, on the wings.** The drop opens the wings 4 m under the floor. Every
   deck on the way down walks you to an open edge, so there is always a way on.
   - A **Sky-Watcher** stands on her balcony, her cone looking *up* 50° across
     the pipe. She is blind behind and under her own deck. Ride the thermal off
     the east wall round the rim. Or set down on the catwalk behind and above
     her: it walks you to a hatch over her shoulders, and through it you drop,
     folded, into an **aerial takedown**.
-  - Below her is a **laser grid**: eight beams from the core to the wall,
+  - Below her is a **laser grid**: eight beams from a spindle to the wall,
     turning. Dive between them.
   - Then comes a **Bridge Sweeper**'s bridge. The **vent fan** under it blows
     anything over the open pipe back up to just above bridge level. Over the
     bridge and its balcony the decks take the blast, so fold there to set
     down. The balcony walks you to the **breaker**; once it is cut, it walks
-    you off its north end.
-  - Finish at the **CORE INTAKE** on the floor.
+    you off its north end, and the way is clear down to the next
+    intersection's roof.
 - **Up, on the snap-hook.** A chain of pads, each with one anchor over it. The
   flow walks you from wherever the line lands you to the next pad, and a tap
-  fires. A spur off to the left ends in the first pad.
-  - Zip up the west wall to a quiet balcony. Its pad's anchor is under the
-    **Overlook Sentry**'s balcony. Her cone looks *down* 52°, and she is blind
-    to the underside of her own lip. You arrive tucked in. Hold to stay
-    tucked; let go too long and you swing out into view. Hold and pull down,
-    and a single swipe pulls her **over the rail**. Or lift to climb up
-    behind her.
-  - From her pad, hook the core collar. Cross a second sweeper's bridge to the
-    **anchor-lock console**; it unlocks the crown anchor.
-  - Finish at the **CORE CROWN** over the top of the core.
+  fires.
+  - The hook from the hover lands you on a quiet balcony up the west wall. Its
+    pad's anchor is under the **Overlook Sentry**'s balcony. Her cone looks
+    *down* 52°, and she is blind to the underside of her own lip. You arrive
+    tucked in. Hold to stay tucked; let go too long and you swing out into
+    view. Hold and pull down, and a single swipe pulls her **over the rail**.
+    Or lift to climb up behind her.
+  - From her pad, hook the platform in the middle of the pipe. Cross a second
+    sweeper's bridge to the **anchor-lock console**; it unlocks the hoop at the
+    top of the pipe.
+  - The platform's pad fires at the hoop, and the line runs you up through the
+    next intersection's floor.
 - **Supplies.** Lure crates stand on three of the decks.
 - **Noise.** A landing faster than 13 m/s is heard, but a flared one isn't.
-- **Lockdown in the shaft.** No one comes down the pipe after you. The decks
+- **Lockdown in the well.** No one comes down the pipe after you. The decks
   are on alert until none is still on the radio, and for at least 10 s. The
   anchors keep working, so a lockdown never leaves you stranded on a pad.
 
@@ -236,11 +255,12 @@ scenes/boot.tscn, scripts/boot.gd    picks infiltration or runner
 scenes/infiltration.tscn             one node; everything else is built in code
 scripts/stealth/
   stealth_tuning.gd   every number in the slice, in one place
-  infiltration.gd     the scene: screens, the frame order, noise, lockdown, camera
+  infiltration.gd     the scene: screens, the frame order, the crossing, noise, lockdown, camera
   thumb.gd            the one-thumb recogniser (steer, creep, tap, release, swipes)
   hall_kit.gd         the runner's hall as a kit: shell, bays, galleries, doorways
-  level.gd            the four halls, everything on their floors, the queries
-  core_shaft.gd       the shaft: decks, anchors, pads, fan, grid, thermals, goals
+  level.gd            the halls, the intersections, everything on their floors, the queries
+  well_shaft.gd       the well: decks, anchors, pads, fan, grid, thermals
+  (../hub.gd)         the runner's intersection, used as is
   infiltrator.gd      the player: movement, stance, vault, run/creep blend, poses
   guard.gd            three-tier AI, patrols, sweeps, investigation, pursuit
   sec_camera.gd       sweeping security cameras and their EMP state
@@ -273,7 +293,8 @@ SCRIPT=senses OUT=/tmp/senses godot --path . --fixed-fps 30 res://tools/stealth_
 ```
 
 - `nav` — the whole route with the guards stood down: hop both tripwires, take
-  the gallery, creep under its laser, reach the core. Expect `screen=3 noticed=0`.
+  the gallery, creep under its laser, reach the intersection. Expect `noticed=0`
+  and the somersault in.
 - `tour` — stills from fixed spots in every hall, with draw-call counts.
 - `cqc` — creep takedown, jog takedown with carry-through, a fumbled choke into
   a won brawl, a lost brawl into a lockdown that is fought off, and a capture
@@ -281,41 +302,40 @@ SCRIPT=senses OUT=/tmp/senses godot --path . --fixed-fps 30 res://tools/stealth_
 - `senses` — the same line toward the sentry crouched vs standing (the crouched
   pass must read `sees=0.00`), the noise radius on each floor, a lure pulling the
   sentry off its post, and the gallery camera with and without an EMP.
-- `shaft` — stills from every level of the shaft, in every movement mode.
-- `interchange` — out of the door seven times. Each time the run-in must slow
-  and the body must leap from the brink and hang at the apex in bullet time,
-  drifting but going nowhere. Then:
-  - drag down and lift: the wings open;
-  - drag up and lift: the hook flies to the W1 rail and she climbs onto W1;
-  - tap the UP panel, then tap the DOWN panel;
-  - lift without a pick: nothing happens;
-  - flick down, then up, and lift mid-somersault: the way is taken as she
-    opens out.
+- `hub` — the intersection. Run in with the thumb up: it must sprint, slow to
+  bullet time and hang. The camera must drift but go nowhere. Run in with the
+  thumb held all the way: letting go must take nothing. A drag must only
+  look. Then every way must lock (and the doorway she came in by never), and
+  each one taken must go where it should: the halls land running, UP zips to
+  W1, DOWN opens the wings.
+- `branches` — out through each hall's doorway and along it to the next
+  intersection, somersault and all. Expect `goal=` the hall's name.
+- `shaft` — stills from the hover, and from every level of the well in every
+  movement mode.
 - `descent` — the following checks in order:
-  1. Pick DOWN in the leap with the thumb up. It must glide.
+  1. Take DOWN in the hover. The wings must open just under the floor.
      Measure level, dive and flare sink rates.
   2. Walk the catwalk to its hatch. The drop must home into the aerial
      takedown on the Sky-Watcher; then walk off her balcony's gap.
   3. The fan must hold a fall above bridge level. A fold over the bridge's
      balcony must set down on it.
-  4. The balcony must walk to the breaker, then off its north end.
+  4. The balcony must walk to the breaker, then off its north end, and on
+     down into the next intersection. Expect `goal=WINGS DESCENT`.
   5. Drop through the grid, then deliberately onto a beam.
-  6. Walk to the intake. Expect `goal=CORE INTAKE`.
 - `watchers` — the pitched cones. Her sweep starts at a random phase, so each
-  glide is flown at four phases. A glide straight past the core must be
+  glide is flown at four phases. A glide straight down the middle must be
   spotted by the Sky-Watcher at one or more of them; the rim route and a low
   pass must never be.
   An untucked hang must be seen by the Overlook Sentry and a tucked one must
   not. A hard landing must bring the Bridge Sweeper over.
-- `ascent` — hands off but for the choice, a tap on each pad and the
-  pull-down. Pick UP in the leap (the hook flies to the W1 rail), the lip under the
-  sentry and the pull-down, the collar, the console, and the crown. Expect
-  `goal=CORE CROWN`.
+- `ascent` — hands off but for the take, a tap on each pad and the
+  pull-down. Take UP in the hover (the hook flies to the W1 rail), the lip
+  under the sentry and the pull-down, the platform, the console, and the hoop
+  up into the next intersection. Expect `goal=SNAP-HOOK CLIMB`.
 - `routes` — the climb cannot become the descent. Steer hard at every edge of
-  every climb deck (and the interchange) in six directions, releasing to
-  vault every 40 frames. Expect `left the deck 0 times`. Then let go of a hang
-  (it must climb) and fail a pull-down (it must end on the deck). Last, every
-  descent deck must walk you off it.
+  every climb deck in six directions, releasing to vault every 40 frames.
+  Expect `left the deck 0 times`. Then climb off a hang and fail a pull-down
+  (both must end on the deck). Last, every descent deck must walk you off it.
 
 ### Milestones
 
@@ -327,7 +347,7 @@ SCRIPT=senses OUT=/tmp/senses godot --path . --fixed-fps 30 res://tools/stealth_
 | ✅ | **AI & lures** — three-tier guards and cameras, bouncing lures, micro-EMP, close shaves, Red Lockdown with blast doors and pursuers, checkpoints |
 | ✅ | **CQC bullet-time** — silent takedown (choke/drag, jog sweep), panic brawl (parry/strike/silence), body-anchored prompts, hit-stop, thud, punch |
 | ✅ | **The vertical shaft** (spec v1.1) — the pipe with tiered balconies, a laser grid and a vent fan. Glide, flare, dive, fold and land, with thermals. Snap-hook aim, zip, brake, hang, tuck and climb. Sky-Watcher and Overlook Sentry pitched cones, the aerial takedown and the pull-down, two exits |
-| ✅ | **The interchange** — the runner's crossing in the shaft: a slow-motion run-in, the somersault off the brink, a weightless bullet-time hold over the well, and a spring-loaded look up or down to pick. The hook flies from the air, or the wings open. The climb and the descent are kept apart. One anchor per pad, tap to fire. Every deck leads on, and a marker shows the next place to go |
+| ✅ | **The intersection** — the runner's own chamber at the end of the halls, crossed the runner's way: the sprinting run-in, the somersault through the doorway into bullet time, the weightless hover with free-look over every way (three halls, up the well, down it), lock and tap to go. The dive out into a hall, the hook up the well, or the wings down it. Every way ends at the next intersection |
 | ⬜ | Tuning on real phones (swipe thresholds and steering gain are desk-tuned) |
 | ⬜ | Bespoke CQC animations — fights are authored bone-delta poses over the clips |
 
@@ -711,7 +731,8 @@ Two things worth knowing before editing:
 ```sh
 godot --path godot                       # editor
 godot --path godot -- --runner           # the landscape runner instead of the infiltration
-godot --path godot -- --shaft            # the infiltration, starting at the core shaft (?shaft on the web)
+godot --path godot -- --hub              # the infiltration, on the run-in to the intersection (?hub on the web)
+godot --path godot -- --hover            # ...or already hanging over its well (?hover)
 godot --path godot --headless --quit-after 60   # smoke test, no window
 ```
 

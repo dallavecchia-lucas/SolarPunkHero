@@ -16,14 +16,17 @@ extends Node3D
 ## Release vaults, if there is something to vault. Lasers are checked against
 ## the hitbox, which drops with the stance.
 ##
-## In the core shaft the same thumb flies and climbs (spec §6). Step off an
-## edge holding and the solar wings open: drag sideways banks, pull down
-## flares to a near-hover, push up tucks into a dive, release folds them and
-## you drop (touch again to open). Stand on a hook pad and the snap-hook comes
-## up: drag sideways moves the mark across the anchors in reach, release fires
-## and reels you up; on the line, pull down brakes; under a lip, pull down
-## hangs tight out of sight, push up climbs over, release lets the line pay
-## out to the ledge below.
+## In the well the same thumb flies and climbs (spec §6). Step off an edge
+## and the solar wings open: drag sideways banks, pull down flares to a
+## near-hover, push up tucks into a dive, release folds them and you drop
+## (touch again to open). Stand on a hook pad and the snap-hook comes up on its
+## one anchor: release or tap fires and reels you up; on the line, pull down
+## brakes; under a lip, hold to hang tight out of sight, and push up or let
+## go to climb over.
+##
+## The intersection's crossing is the runner's, and the director drives it:
+## LEAP is the somersault through the doorway and the hover over the well,
+## DIVE the dive back out through another doorway.
 ##
 ## Mixamo axes for the pose tables, measured on the T-pose rest with
 ## tools/pose_view: on an arm, z lowers (left negative, right positive) and x
@@ -194,28 +197,17 @@ const POSE_YANK := {
 ## GROUND: running, creeping, vaulting. GLIDE: the solar wings open. FALL:
 ## wings folded (or sliding down a paid-out line). AIM: stood on a hook pad,
 ## the mark on an anchor. ZIP: reeling up the line. HANG: under a lip.
-## MANTLE: over a railing onto a deck. LEAP: the interchange's somersault off
-## the brink, and the weightless hold over the well that follows it.
-enum Mode { GROUND, GLIDE, FALL, AIM, ZIP, HANG, MANTLE, LEAP }
+## MANTLE: over a railing onto a deck. LEAP: the intersection's somersault
+## through the doorway, and the weightless hover over the well that follows.
+## DIVE: the dive out of it through a doorway.
+enum Mode { GROUND, GLIDE, FALL, AIM, ZIP, HANG, MANTLE, LEAP, DIVE }
 
-## The interchange's leap is the runner's own somersault into a crossing: the
-## same pose tables, the same full turn about the hips, timed in REAL seconds
-## so it lands crisply while the world drops into slow motion around it.
+## The intersection belongs to the runner, and so do its moves: LEAP is the
+## somersault through the doorway and the weightless hover over the well, DIVE
+## the dive back out through another doorway. Both are the runner's own pose
+## tables and its full turn about the hips; the director places the body each
+## frame (in REAL seconds), so they land crisply while the world is slowed.
 const HIP_H := Runner.HEIGHT * 0.56
-## Hanging over the well, choosing: the kick-out held, arms wide.
-const POSE_HOVER := {
-	"mixamorig_Hips": Vector3(-10, 0, 0),
-	"mixamorig_Spine": Vector3(-6, 0, 0),
-	"mixamorig_Neck": Vector3(-8, 0, 0),
-	"mixamorig_LeftArm": Vector3(-8, 0, -64),
-	"mixamorig_RightArm": Vector3(-8, 0, 64),
-	"mixamorig_LeftForeArm": Vector3(-14, 0, 0),
-	"mixamorig_RightForeArm": Vector3(14, 0, 0),
-	"mixamorig_LeftUpLeg": Vector3(-22, 0, -14),
-	"mixamorig_RightUpLeg": Vector3(6, 0, 14),
-	"mixamorig_LeftLeg": Vector3(40, 0, 0),
-	"mixamorig_RightLeg": Vector3(18, 0, 0),
-}
 
 var level: Level
 var pos := Vector2.ZERO
@@ -261,13 +253,12 @@ var _mantle_from := Vector3.ZERO
 var _mantle_to := Vector3.ZERO
 var _mantle_dir := Vector2.ZERO
 var _mantle_t := 0.0
-var _leap_t := 0.0               ## real seconds since the take-off at the brink
-var _leap_from := Vector3.ZERO
-var _leap_apex := Vector3.ZERO
-var _leap_dir := Vector2(0, -1)
-var _hover_t := 0.0
-var leap_look := 0.0             ## the director's look while hanging: -1 up .. +1 down
-var _leap_lean := 0.0
+var flip := 0.0                  ## LEAP: how far through the somersault (1 = hanging, wings out)
+var _leap_xf := Transform3D()    ## LEAP / DIVE: where the director has put the body
+var dive_t := 0.0                ## DIVE: how far through the dive out, 0..1
+var boost := 0.0                 ## the run-in to a doorway: 0 jog .. 1 sprint
+var _auto_open_y := -INF         ## dropped into the well: the wings open below this
+var _zip_max := StealthTuning.HOOK_SPEED
 
 var overlay: Dictionary = {}     ## a CQC pose, laid over everything
 var overlay_w := 0.0
@@ -371,10 +362,10 @@ func place(at: Vector2, dir: Vector2) -> void:
 	_land_t = 0.0
 	_burst_t = 0.0
 	_bank = 0.0
-	_leap_t = 0.0
-	_hover_t = 0.0
-	leap_look = 0.0
-	_leap_lean = 0.0
+	flip = 0.0
+	dive_t = 0.0
+	boost = 0.0
+	_auto_open_y = -INF
 	events.clear()
 	_set_wings(false)
 	_sync_transform()
@@ -400,7 +391,7 @@ func head_height() -> float:
 			return 1.7
 		Mode.MANTLE:
 			return 1.2
-		Mode.LEAP:
+		Mode.LEAP, Mode.DIVE:
 			return 1.0
 	return lerpf(StealthTuning.STAND_HEAD, StealthTuning.CROUCH_HEAD, smoothstep(0.15, 0.9, creep))
 
@@ -417,7 +408,7 @@ func body_top() -> float:
 			return 2.0
 		Mode.MANTLE:
 			return 1.2
-		Mode.LEAP:
+		Mode.LEAP, Mode.DIVE:
 			return 1.4
 	return lerpf(1.75, 0.92, smoothstep(0.2, 0.9, creep))
 
@@ -462,8 +453,8 @@ func move(delta: float, steer_px: float, want_creep: float, vert: float = 0.0,
 			_hang(delta, vert, held)
 		Mode.MANTLE:
 			_mantle(delta)
-		Mode.LEAP:
-			pass                     # the director steps it, in real time
+		Mode.LEAP, Mode.DIVE:
+			pass                     # the director places it, in real time
 		_:
 			_ground(delta, steer_px)
 	moved = pos.distance_to(before) if mode == Mode.GROUND else 0.0
@@ -494,7 +485,8 @@ func _ground(delta: float, steer_px: float) -> void:
 		var ang := heading.angle_to(want)
 		heading = heading.rotated(clampf(ang, -rate * delta, rate * delta)).normalized()
 
-	var target := StealthTuning.JOG_SPEED * lerpf(1.0, StealthTuning.CREEP_SPEED_FRAC, creep)
+	var target := StealthTuning.JOG_SPEED * lerpf(1.0, StealthTuning.CREEP_SPEED_FRAC, creep) \
+		* lerpf(1.0, StealthTuning.SPRINT_MULT, boost * (1.0 - creep))
 	speed = lerpf(speed, target, clampf(delta * StealthTuning.ACCEL, 0.0, 1.0))
 
 	_lateral += steer_px * StealthTuning.STEER_M_PER_PX
@@ -530,8 +522,8 @@ func _ground(delta: float, steer_px: float) -> void:
 ## Put the feet on whatever is under them. In the shaft, stepping off an edge
 ## is a take-off — or not, by the deck stepped off (`from` is where the feet
 ## were): the descent's decks open the wings, the catwalk's hatch drops you
-## folded, and the climb's decks and the interchange do not let you off at
-## all: their edge is as good as a wall. A vault over a railing is a drop.
+## folded, and the climb's decks do not let you off at all: their edge is as
+## good as a wall. A vault over a railing is a drop.
 ## Returns false if we left the ground.
 func _settle(from: Vector2, vault: bool = false) -> bool:
 	var support := level.floor_y(pos, feet_y)
@@ -656,6 +648,9 @@ func _fly(delta: float, steer_px: float, vert: float, held: bool) -> void:
 	else:
 		speed = move_toward(speed, 0.0, delta * 7.0)
 		vy = maxf(vy - StealthTuning.FOLD_GRAVITY * delta, -StealthTuning.FOLD_MAX_FALL)
+		if feet_y < _auto_open_y:
+			_auto_open_y = -INF
+			unfold()                 # dropped into the well: clear of the floor, the wings snap open
 		if level.shaft != null and level.shaft.fan_blocks(pos, feet_y):
 			unfold()                 # the fan's blast throws the wings open
 			_emit("blown")
@@ -727,14 +722,20 @@ func fire() -> bool:
 		return false
 	mode = Mode.ZIP
 	_zip_speed = 2.0
+	_zip_max = _reel_speed(anchor)
 	braking = false
 	_emit("fire")
 	return true
 
 
+## A long line reels faster, so no line takes much over three seconds.
+func _reel_speed(a: Dictionary) -> float:
+	return maxf(StealthTuning.HOOK_SPEED, hand_point().distance_to(a["pos"]) / StealthTuning.REEL_TIME)
+
+
 func _zip(delta: float, vert: float, held: bool) -> void:
 	braking = held and vert > 0.35
-	var want := 0.0 if braking else StealthTuning.HOOK_SPEED
+	var want := 0.0 if braking else _zip_max
 	_zip_speed = move_toward(_zip_speed, want, delta * (34.0 if braking else 18.0))
 	var hand := hand_point()
 	var at: Vector3 = anchor["pos"]
@@ -820,90 +821,91 @@ func _mantle(delta: float) -> void:
 	_sync_transform()
 
 
-# ---- the interchange's leap -------------------------------------------------------
-## Off the brink in a somersault along `dir`, out over the well to `apex`,
-## and held there.
-func leap(dir: Vector2, apex: Vector3) -> void:
-	mode = Mode.LEAP
-	vaulting = false
-	knock_t = 0.0
-	speed = 0.0
+# ---- the intersection ---------------------------------------------------------------
+## The somersault and the hover. `xf` is the body's frame (feet at the origin,
+## facing -Z) and `p` how far through the flip: the director moves both.
+func set_leap(xf: Transform3D, p: float) -> void:
+	if mode != Mode.LEAP:
+		mode = Mode.LEAP
+		vaulting = false
+		knock_t = 0.0
+		speed = 0.0
+		creep = 0.0
+		_lateral = 0.0
+		anchor = {}
+		_set_wings(false)
+		_emit("leap")
+	flip = clampf(p, 0.0, 1.0)
+	_place_frame(xf)
+	# the wings come out on the landing, not on the way over (the runner's rule)
+	if flip >= 0.96 and _wings != null and not _wings.visible:
+		_set_wings(true)
+
+
+## The dive out through a doorway: fold, spear out, swing the legs under.
+func set_dive(xf: Transform3D, t: float) -> void:
+	if mode != Mode.DIVE:
+		mode = Mode.DIVE
+		_emit("dive")
+	dive_t = clampf(t, 0.0, 1.0)
+	if dive_t >= 0.14 and _wings != null and _wings.visible:
+		_set_wings(false)
+	_place_frame(xf)
+
+
+func _place_frame(xf: Transform3D) -> void:
+	_leap_xf = xf
+	pos = Vector2(xf.origin.x, xf.origin.z)
+	feet_y = xf.origin.y
+	var f := Vector2(-xf.basis.z.x, -xf.basis.z.z)
+	if f.length() > 0.2:
+		facing = f.normalized()
+		heading = facing
+	_sync_transform()
+
+
+## The dive has put her feet on the deck: running, out through the doorway.
+func land_running(at: Vector3, dir: Vector2) -> void:
+	mode = Mode.GROUND
+	pos = Vector2(at.x, at.z)
+	feet_y = at.y
+	heading = dir.normalized()
+	facing = heading
+	speed = StealthTuning.JOG_SPEED
+	running = true
 	creep = 0.0
 	_lateral = 0.0
-	_leap_t = 0.0
-	_hover_t = 0.0
-	_leap_lean = 0.0
-	leap_look = 0.0
-	_leap_dir = dir.normalized()
-	_leap_from = world_pos()
-	_leap_apex = apex
-	facing = _leap_dir
-	heading = _leap_dir
 	_set_wings(false)
-	_emit("leap")
+	_emit("land", {"impact": 0.0})
 	_sync_transform()
 
 
-func leap_progress() -> float:
-	return clampf(_leap_t / StealthTuning.LEAP_TIME, 0.0, 1.0)
-
-
-## The somersault is over and she is hanging: a way can be taken.
-func leap_ready() -> bool:
-	return mode == Mode.LEAP and _leap_t >= StealthTuning.LEAP_TIME
-
-
-## Where the leap peaks, out over the well.
-func leap_apex() -> Vector3:
-	return _leap_apex
-
-
-## One REAL-time step of the leap. Up fast and out slower, so the body is
-## well over the railing before it crosses it; then never quite still — the
-## runner's weightless drift — turning toward `face_to` as the look settles
-## on a way, reaching up for the hook when it looks up, tipping into the drop
-## when it looks down.
-func step_leap(real_dt: float, look: float, face_to: Vector2) -> void:
-	if mode != Mode.LEAP:
-		return
-	_leap_t += real_dt
-	leap_look = look
-	var t := leap_progress()
-	var h := t * t * (3.0 - 2.0 * t)
-	var v := 1.0 - pow(1.0 - t, 3.0)
-	var dir3 := Vector3(_leap_dir.x, 0, _leap_dir.y)
-	var p := _leap_from.lerp(_leap_apex, h)
-	p.y = lerpf(_leap_from.y, _leap_apex.y, v)
-	if t >= 1.0:
-		_hover_t += real_dt
-		var side := Vector3(-dir3.z, 0, dir3.x)
-		p += side * sin(_hover_t * 0.37) * 0.26 \
-			+ Vector3.UP * (sin(_hover_t * 0.29 + 1.3) - sin(1.3)) * 0.19
-		if face_to.length() > 0.01:
-			facing = facing.slerp(face_to.normalized(), clampf(real_dt * 2.4, 0.0, 1.0)).normalized()
-	_leap_lean = lerpf(_leap_lean, maxf(look, 0.0), clampf(real_dt * 4.0, 0.0, 1.0))
-	pos = Vector2(p.x, p.z)
-	feet_y = p.y
-	heading = facing
-	_sync_transform()
-
-
-## UP: the hook, thrown from the air at the first anchor up the wall, and
+## UP: the hook, thrown from the hover at the first anchor up the pipe, and
 ## the reel takes over.
 func hook_to(a: Dictionary) -> void:
 	anchor = a
 	mode = Mode.ZIP
 	_zip_speed = 5.0
+	_zip_max = _reel_speed(a)
 	braking = false
+	_set_wings(false)
 	_emit("fire")
 
 
-## DOWN: the wings snap open and the glide takes over along `dir`.
-func open_wings(dir: Vector2) -> void:
+## Dropping from the hover, before the wings snap open on their own.
+func auto_opening() -> bool:
+	return mode == Mode.FALL and _auto_open_y > -INF
+
+
+## DOWN: folded, straight down the well, and the wings snap open once she is
+## clear of the chamber's floor.
+func drop_into_well(dir: Vector2) -> void:
 	heading = dir.normalized()
 	facing = heading
-	speed = StealthTuning.GLIDE_SPEED * 0.7
-	_take_off(true)
+	speed = 2.0
+	_take_off(false)
+	vy = -3.0
+	_auto_open_y = StealthTuning.DROP_OPEN_Y
 
 
 # ---- contact ------------------------------------------------------------------------
@@ -941,6 +943,9 @@ func face(dir: Vector2) -> void:
 ## Upright on the ground and on the line; laid out along the heading with the
 ## wings open, banked into the turn, pitched up to flare and down to dive.
 func _sync_transform() -> void:
+	if mode == Mode.LEAP or mode == Mode.DIVE:
+		_sync_runner_move()
+		return
 	var yaw := atan2(-facing.x, -facing.y)
 	var b := Basis(Vector3.UP, yaw)
 	var origin := world_pos()
@@ -953,18 +958,30 @@ func _sync_transform() -> void:
 		origin = origin + Vector3.UP * 0.45 - b * Vector3(0, 1.0, 0)
 	elif mode == Mode.GROUND or mode == Mode.AIM:
 		b = b * Basis(Vector3.FORWARD, -_lean * 0.12)
-	elif mode == Mode.LEAP:
-		# One full forward turn about the HIPS, eased the runner's way: slow
-		# at the set, fast through the tuck, slow again opening out. Then,
-		# hanging, a lean down into the drop as the look goes down.
-		var t := leap_progress()
-		var spin_t := clampf((t - 0.10) / 0.80, 0.0, 1.0)
-		var spun := spin_t * spin_t * spin_t * (spin_t * (spin_t * 6.0 - 15.0) + 10.0)
-		var turn := Basis(Vector3.RIGHT, -TAU * spun - deg_to_rad(34.0) * _leap_lean)
-		var pivot := Vector3(0, HIP_H, 0)
-		origin = origin + b * (pivot - turn * pivot)
-		b = b * turn
 	global_transform = Transform3D(b, origin)
+
+
+## The runner's two moves, taken about the HIPS (the model's origin is its
+## soles, and turning there swings the whole body round on a two-metre arc).
+## The somersault: one full forward turn, slow at the set, fast through the
+## tuck, slow again opening out. The dive: pitched out to 74 degrees and back,
+## so the net rotation is nothing.
+func _sync_runner_move() -> void:
+	var turn: Basis
+	if mode == Mode.LEAP:
+		var spin_t := clampf((flip - 0.10) / 0.80, 0.0, 1.0)
+		var spun := spin_t * spin_t * spin_t * (spin_t * (spin_t * 6.0 - 15.0) + 10.0)
+		turn = Basis(Vector3.RIGHT, -TAU * spun)
+	else:
+		var pitch := -deg_to_rad(74.0)
+		if dive_t < 0.58:
+			pitch *= smoothstep(0.0, 0.26, dive_t)
+		else:
+			pitch *= 1.0 - smoothstep(0.58, 0.94, dive_t)
+		turn = Basis(Vector3.RIGHT, pitch)
+	var b := _leap_xf.basis
+	var pivot := Vector3(0, HIP_H, 0)
+	global_transform = Transform3D(b * turn, _leap_xf.origin + b * (pivot - turn * pivot))
 
 
 ## Animate in game time; the CQC overlay blends in REAL time so a pose lands
@@ -999,6 +1016,8 @@ func animate(delta: float, real_dt: float) -> void:
 			rig.apply(POSE_VAULT, sin(PI * clampf(_mantle_t / StealthTuning.MANTLE_TIME, 0.0, 1.0)))
 		Mode.LEAP:
 			_pose_leap()
+		Mode.DIVE:
+			_pose_dive()
 		_:
 			if still and overlay.is_empty():
 				rig.apply(POSE_READY, 1.0)
@@ -1022,9 +1041,10 @@ func animate(delta: float, real_dt: float) -> void:
 
 
 ## The runner's somersault, phase by phase: set, snap into the ball, hold it
-## through the fast turn, kick out — and open into the hold over the well.
+## through the fast turn, kick out — and open into the runner's hover, wings
+## spread.
 func _pose_leap() -> void:
-	var t := leap_progress()
+	var t := flip
 	var from: Dictionary
 	var to: Dictionary
 	var k: float
@@ -1046,17 +1066,37 @@ func _pose_leap() -> void:
 		k = (t - 0.54) / 0.22
 	else:
 		from = Runner.POSE_OPEN
-		to = POSE_HOVER
+		to = Runner.POSE_ASCEND
 		k = (t - 0.76) / 0.24
 	k = k * k * (3.0 - 2.0 * k)
 	rig.apply(PoseRig.mix(from, to, k), 1.0)
-	if t >= 1.0:
-		var up := smoothstep(0.0, 1.0, -leap_look)
-		var down := smoothstep(0.0, 1.0, leap_look)
-		if up > 0.01:
-			rig.apply(POSE_AIM, up)               # the hook arm comes up
-		if down > 0.01:
-			rig.apply(Runner.POSE_DIVE, down * 0.55)  # and into the drop
+
+
+## The runner's dive out of a crossing: from the hover into the dive, held
+## out through the doorway, the legs swung under, and onto the run.
+func _pose_dive() -> void:
+	var t := dive_t
+	var from: Dictionary
+	var to: Dictionary
+	var k: float
+	if t < 0.26:
+		from = Runner.POSE_ASCEND
+		to = Runner.POSE_DIVE
+		k = t / 0.26
+	elif t < 0.58:
+		from = Runner.POSE_DIVE
+		to = Runner.POSE_DIVE
+		k = 0.0
+	elif t < 0.86:
+		from = Runner.POSE_DIVE
+		to = Runner.POSE_LAND
+		k = (t - 0.58) / 0.28
+	else:
+		from = Runner.POSE_LAND
+		to = {}
+		k = (t - 0.86) / 0.14
+	k = k * k * (3.0 - 2.0 * k)
+	rig.apply(PoseRig.mix(from, to, k), 1.0)
 
 
 func vault_progress() -> float:

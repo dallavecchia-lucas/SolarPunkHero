@@ -28,6 +28,7 @@ var near := 0.08                 ## a camera cannot see straight down its own po
 var pitch_deg := 0.0             ## non-zero: a 3D cone across the shaft
 var dir3 := Vector3.FORWARD      ## its axis, when pitched
 var y_band := Vector2(-INF, INF) ## heads outside this height range are not on this floor
+var y_clip := Vector2(-INF, INF) ## a pitched cone: it neither shows nor sees outside these heights
 var occ_band := Vector2(-INF, INF)
 
 var _mat: ShaderMaterial
@@ -127,6 +128,12 @@ func aim(at_eye: Vector3, dir: Vector2, half: float, length: float, on_floor: fl
 	visible = strength > 0.001
 
 
+## Cut a pitched cone off outside a band of heights: the pipe its deck is in.
+func set_y_clip(band: Vector2) -> void:
+	y_clip = band
+	_mat.set_shader_parameter("y_clip", Vector2(maxf(band.x, -1e5), minf(band.y, 1e5)))
+
+
 ## Point a pitched cone along `axis` (any direction: a suspicious watcher looks
 ## straight at what it heard). Scales the unit cone to the reach and angle.
 func aim3(at_eye: Vector3, axis: Vector3, half: float, length: float, tint: Color,
@@ -221,6 +228,8 @@ func would_see_standing(p: Vector2, feet_y: float, angle_slack_deg: float = 0.0)
 
 ## The pitched cone's test: the same rate curve as the floor cone, in 3D.
 func _sees3(head: Vector3, slack_deg: float) -> float:
+	if head.y < y_clip.x or head.y > y_clip.y:
+		return 0.0
 	var to := head - eye
 	var d := to.length()
 	if d > reach or d < 0.4:

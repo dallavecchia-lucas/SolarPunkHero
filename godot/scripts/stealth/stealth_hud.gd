@@ -126,10 +126,10 @@ func _draw_hud() -> void:
 	if alt != "":
 		_text(Vector2(w - 64, 30), alt, 7, Color(1, 1, 1, 0.7), HORIZONTAL_ALIGNMENT_RIGHT, 60)
 
-	# --- the shaft's interchange: the two ways -----------------------------
-	var choice: Dictionary = data.get("choice", {})
-	if not choice.is_empty():
-		_choice(choice, size)
+	# --- the intersection: every way out, and the one the look has locked ---
+	var hb: Dictionary = data.get("hub", {})
+	if not hb.is_empty():
+		_hub(hb, size)
 
 	# --- what the thumb does now: above the thumb's half of the screen -------
 	var hint: Dictionary = data.get("hint", {})
@@ -188,10 +188,10 @@ func _draw_hud() -> void:
 		"intro":
 			_canvas.draw_rect(Rect2(0, h * 0.5 - 70, w, 150), Color(0, 0, 0, 0.62))
 			_text(Vector2(cx, h * 0.5 - 52), "INFILTRATION", 12, Color8(90, 255, 190))
-			_text(Vector2(cx, h * 0.5 - 40), "PHASE 1  ·  REACH THE CORE", 7, Color(1, 1, 1, 0.7))
+			_text(Vector2(cx, h * 0.5 - 40), "PHASE 1  ·  REACH THE INTERSECTION", 7, Color(1, 1, 1, 0.7))
 			var lines := [["DRAG", "steer"], ["PULL DOWN", "creep: silent, low"],
 				["RELEASE", "vault / hop"], ["TAP", "lure + EMP"],
-				["GET BEHIND", "silent takedown"], ["THE SHAFT", "wings down, hook up"]]
+				["GET BEHIND", "silent takedown"], ["INTERSECTION", "drag to look, tap to go"]]
 			var ly := h * 0.5 - 20
 			for l in lines:
 				_text(Vector2(18, ly), l[0], 8, Color8(255, 210, 90), HORIZONTAL_ALIGNMENT_LEFT, 80)
@@ -206,7 +206,7 @@ func _draw_hud() -> void:
 		"complete":
 			_canvas.draw_rect(Rect2(0, 0, w, h), Color(0, 0.05, 0.04, 0.72))
 			var stats: Dictionary = data.get("stats", {})
-			_text(Vector2(cx, h * 0.3), "CORE REACHED", 13, Color8(90, 255, 190))
+			_text(Vector2(cx, h * 0.3), "NEXT INTERSECTION", 13, Color8(90, 255, 190))
 			var goal: String = stats.get("goal", "")
 			if goal != "":
 				_text(Vector2(cx, h * 0.3 + 11), "VIA THE " + goal, 7, Color(1, 1, 1, 0.75))
@@ -220,60 +220,33 @@ func _draw_hud() -> void:
 			_text(Vector2(cx, sy + 18), "TOUCH TO RUN IT AGAIN", 8, Color(1, 1, 1, a))
 
 
-## The interchange: UP across the top, DOWN across the bottom, the one the
-## thumb has picked lit and boxed, and what to do in between.
-## The interchange's two ways, sliding in from the top and the bottom as the
-## somersault opens out into the hold.
-func _choice(ch: Dictionary, size: Vector2) -> void:
+## The intersection, as the runner shows it: the locked way spelled out across
+## the middle and what to do about it — plus, here, a small tag pinned in each
+## doorway and well, so every way out can be found by looking for it.
+func _hub(hb: Dictionary, size: Vector2) -> void:
 	var w := size.x
 	var h := size.y
-	var pick: int = ch["pick"]
-	var f: float = ch.get("ready", 1.0)
-	if f <= 0.01:
-		return
-	var slide := (1.0 - f) * 34.0
-	_way(Rect2(8, 36 - slide, w - 16, 46), true, pick, Color8(255, 210, 90), "UP", "SNAP-HOOK",
-		"CLIMB TO THE CORE CROWN", f)
-	_way(Rect2(8, h * 0.74 + slide, w - 16, 46), false, pick, Color8(120, 255, 200), "DOWN", "WINGS",
-		"GLIDE TO THE CORE INTAKE", f)
-	var a := (0.6 + 0.4 * sin(_clock * 4.0)) * f
-	var y := 96.0
-	match pick:
-		-1:
-			_text(Vector2(w * 0.5, y), "LIFT TO GO UP", 9, Color(1, 0.83, 0.36, a))
-		1:
-			_text(Vector2(w * 0.5, h * 0.74 - 8.0), "LIFT TO GO DOWN", 9, Color(0.5, 1, 0.8, a))
-		_:
-			_text(Vector2(w * 0.5, y), "THE INTERCHANGE", 9, Color(1, 1, 1, 0.95 * f))
-			_text(Vector2(w * 0.5, y + 10), "DRAG UP OR DOWN TO LOOK AND PICK", 6, Color(1, 1, 1, 0.85 * f))
-			_text(Vector2(w * 0.5, y + 18), "THEN LIFT  -  OR TAP A WAY", 6, Color(1, 1, 1, 0.85 * f))
-
-
-func _way(r: Rect2, up: bool, pick: int, col: Color, word: String, tool: String, line: String,
-		fade: float = 1.0) -> void:
-	var mine := (pick == -1) if up else (pick == 1)
-	var other := pick != 0 and not mine
-	var c := col
-	c.a = (1.0 if mine else (0.35 if other else 0.75)) * fade
-	_canvas.draw_rect(r, Color(0, 0, 0, (0.55 if mine else 0.4) * fade))
-	if mine:
-		var pulse := 1.0 + 0.6 * (0.5 + 0.5 * sin(_clock * 8.0))
-		_canvas.draw_rect(r, c, false, pulse)
+	for t in hb.get("tags", []):
+		var at: Vector2 = t["at"]
+		if at.x < -40.0 or at.x > w + 40.0 or at.y < -20.0 or at.y > h + 20.0:
+			continue
+		var col: Color = t["color"]
+		var sel: bool = t["sel"]
+		col.a = 1.0 if sel else 0.6
+		_diamond(at, 4.5 if sel else 3.0, col, sel)
+		if sel:
+			_reticle(at, 1.0)
+		_text(at + Vector2(0, -8), t["text"], 7 if sel else 6, col)
+	var label: String = hb.get("label", "")
+	var y := h * 0.44
+	if label != "":
+		var col: Color = hb["color"]
+		_canvas.draw_rect(Rect2(10, y - 13, w - 20, 30), Color(0, 0, 0, 0.45))
+		_text(Vector2(w * 0.5, y), label, 10, col)
+		var a := 0.55 + 0.45 * sin(_clock * 5.0)
+		_text(Vector2(w * 0.5, y + 12), hb["sub"], 7, Color(1, 1, 1, a))
 	else:
-		_canvas.draw_rect(r, Color(c.r, c.g, c.b, c.a * 0.4), false, 1.0)
-	# the arrow, pointing the way
-	var ax := r.position.x + 18.0
-	var ay := r.get_center().y
-	var tip := Vector2(ax, ay - 10.0) if up else Vector2(ax, ay + 10.0)
-	var base := ay + 7.0 if up else ay - 7.0
-	_canvas.draw_colored_polygon(PackedVector2Array([tip, Vector2(ax - 9.0, base), Vector2(ax + 9.0, base)]), c)
-	var tx := r.position.x + 36.0
-	_text(Vector2(tx, r.position.y + 17), word, 14, c, HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 40)
-	var sub := c
-	sub.a *= 0.9
-	_text(Vector2(tx, r.position.y + 29), tool, 8, sub, HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 40)
-	sub.a *= 0.8
-	_text(Vector2(tx, r.position.y + 39), line, 6, sub, HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 40)
+		_text(Vector2(w * 0.5, h * 0.62), hb.get("sub", ""), 8, Color(1, 1, 1, 0.8))
 
 
 ## Where to make for next: a diamond on it with its name and how far, pinned

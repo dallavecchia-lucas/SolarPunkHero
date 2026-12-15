@@ -18,12 +18,17 @@ extends Node3D
 ## fight starts — so a fight always starts from a world that has just been
 ## brought up to date.
 ##
-## The last hall opens onto the core shaft (CoreShaft): the same loop with two
-## more ways to move. Off a ledge with the thumb down the wings open; on a
-## hook pad the thumb aims the snap-hook. The body reports what it did as
-## events — took off, landed hard, caught the lip — and this node turns them
-## into noise, popups and camera moves. Two ways out: the intake at the foot
-## of the core, or the crown over the top of it.
+## The last hall runs straight into the runner's intersection (Hub), and so
+## does the runner's crossing of it: the run opens into a sprint, she throws
+## the somersault through the doorway, and the world winds down into bullet
+## time as she comes to hang weightless over the middle of the well. Drag to
+## look round — the halls through the doorways, up the well, down it — and
+## tap while a way is locked to take it: a dive out through a doorway, the
+## hook up the well (WellShaft), or the wings down it. In the pipes the same
+## loop has two more ways to move; the body reports what it did as events —
+## took off, landed hard, caught the lip — and this node turns them into
+## noise, popups and camera moves. Every way ends at the next intersection,
+## crossed the same way, and that is the end of the run.
 
 enum Screen { INTRO, PLAY, CAPTURED, COMPLETE }
 
@@ -73,27 +78,55 @@ var _pull_t := 0.0
 var _unfold_touch := false       ## this touch opened the wings: its tap is not a lure
 var _line_mesh: ImmediateMesh
 var _fov := StealthTuning.CAM_FOV
-var start_at := 0                ## ?shaft (or -- --shaft): start at the shaft's ledge
-var choosing := false            ## in the air over the interchange, choosing a way
-var _pick := 0                   ## the interchange: -1 up, +1 down, 0 neither (yet)
-var _look := 0.0                 ## ...and the look there, -1 up .. +1 down, on a spring
-var _look_vel := 0.0
-var _yaw := 0.0                  ## ...swung round her by the thumb's sideways drag
-var _yaw_want := 0.0
-var _queued := 0                 ## a way taken mid-somersault: taken as it opens out
-var _held := false               ## the somersault is over and she is hanging
+var start_at := 0
+var start_run_in := false        ## ?hub / ?shaft (or -- --hub): start on the run-in to the intersection
+
+## The intersection: the runner's crossing, phase by phase.
+enum HubPhase { NONE, ENTER, HOVER, EXIT }
+var hub_phase: int = HubPhase.NONE
+var _hub: Hub = null             ## the one being crossed
+var _final := false              ## it is the next intersection: arriving ends the run
+var _entry := 1                  ## the face she came in by
+var _fwd := Vector3.FORWARD      ## the arrival heading, flat
+var _curve: Array = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]  ## the somersault's path, feet
+var _span := 1.0
+var _leap_s := 0.0               ## how far along it, 0..1 (by distance, like the runner's vault)
+var _leap_v := 0.0               ## ...and how fast, m/s of real time
+var _cam_off := Vector3.ZERO     ## the chase camera's offset from her at the take-off
+var _cam_basis0 := Basis.IDENTITY
+var _cam_xf := Transform3D()     ## the camera, while the intersection has it
+var _hover_at := Vector3.ZERO    ## where the camera comes to hang
+var _hcam := Vector3.ZERO
+var _hub_basis := Basis.IDENTITY ## the free-look
+var _look_vel := Vector2.ZERO    ## rad/s of free-look still turning (a flung look)
+var _hover_spin := 0.0
+var _hub_t := 0.0
+var _body_xf := Transform3D()
+var _locked := -1                ## the face the look has locked, or -1
+var _hover_touch := false        ## this touch began in the hover: a still lift of it takes a way
+var _exit := -1
+var _exit_t := 0.0
+var _exit_from := Vector3.ZERO
+var _exit_to := Vector3.ZERO
+var _exit_cam := Transform3D()
 var _unslow_t := -1.0            ## real seconds since a way was taken; -1 when not easing back
+var _arrived_t := -1.0           ## real seconds hanging in the next intersection
+var _route_name := ""            ## the way taken, for the result
+var _hub_view := 0.0             ## 0 the chase's view .. 1 the hover's wider one
 
 
 func _ready() -> void:
 	randomize()
-	var shaft := "--shaft" in OS.get_cmdline_user_args()
+	var args := OS.get_cmdline_user_args()
+	var query := ""
 	if OS.has_feature("web"):
-		var query = JavaScriptBridge.eval("window.location.search", true)
-		shaft = shaft or (query is String and "shaft" in query)
+		var q = JavaScriptBridge.eval("window.location.search", true)
+		query = q if q is String else ""
 	_build_world()
-	if shaft and level.shaft != null:
-		start_at = CoreShaft.SKY
+	if "--hover" in args or "hover" in query:
+		start_at = WellShaft.SKY        # straight into the hover, as a checkpoint does
+	elif "--hub" in args or "--shaft" in args or "hub" in query or "shaft" in query:
+		start_run_in = true             # the last of the atrium, and the way in
 	_full_restart()
 
 
@@ -220,8 +253,23 @@ func _full_restart() -> void:
 	for c in cams:
 		c.reset()
 	_restart_at(start_at)
+	if start_run_in:
+		_run_in()
 	screen = Screen.INTRO
 	screen_t = 0.0
+
+
+## The playtest start: the last stretch of the atrium, its guards already
+## dealt with, the intersection's doorway ahead.
+func _run_in() -> void:
+	checkpoint = 3
+	_restart_at(3)
+	level._h = level.halls[3]
+	player.place(level._w(7.0, 16.0), level._wd(0, 1))   # beside the feed column
+	for g in guards:
+		if int(g.spec.get("section", 0)) == 3:
+			g.knock_out(g.pos)
+	_snap_camera()
 
 
 func _restart_at(index: int) -> void:
@@ -254,18 +302,23 @@ func _restart_at(index: int) -> void:
 	goal_name = ""
 	_pull_t = 0.0
 	_unfold_touch = false
-	choosing = false
-	_pick = 0
-	_look = 0.0
-	_look_vel = 0.0
-	_yaw = 0.0
-	_yaw_want = 0.0
-	_queued = 0
-	_held = false
+	hub_phase = HubPhase.NONE
+	_hub = null
+	_final = false
+	_locked = -1
+	_hover_touch = false
 	_unslow_t = -1.0
+	_arrived_t = -1.0
+	_route_name = ""
+	_hub_view = 0.0
 	_line_mesh.clear_surfaces()
 	thumb.reset()
+	# the next intersection stands at the end of the hall a checkpoint is in
+	level.place_next(level.face_of_section(index))
 	_snap_camera()
+	if sec.get("hover", false):
+		# back at the intersection: hanging over the well, choosing again
+		_hover_now(level.hub, 1)
 	screen = Screen.PLAY
 	screen_t = 0.0
 
@@ -286,7 +339,9 @@ func _on_touched(_at: Vector2) -> void:
 				_full_restart()
 				_begin_run()
 		Screen.PLAY:
-			if not player.running:
+			if hub_phase == HubPhase.HOVER:
+				_hover_touch = true
+			elif not player.running:
 				player.running = true
 				_swallow_tap = true
 			elif not cqc.active and player.unfold():
@@ -297,8 +352,8 @@ func _on_touched(_at: Vector2) -> void:
 ## A quick tap: a lure, thrown the way the body is moving. In the air it is a
 ## decoy fluttered down onto whatever is below (or, inside a thermal, a burst
 ## of lift instead); on the line it is a magnet stuck to the deck overhead.
-## On a hook pad it fires the hook, under a lip it climbs, and at the
-## interchange a tap on one of the two ways takes it.
+## On a hook pad it fires the hook, under a lip it climbs, and hanging over
+## the intersection's well a tap takes the way the look has locked.
 func _on_tap(at: Vector2) -> void:
 	if _swallow_tap:
 		_swallow_tap = false
@@ -308,12 +363,9 @@ func _on_tap(at: Vector2) -> void:
 		return
 	if screen != Screen.PLAY or cqc.active or not player.running:
 		return
-	if choosing:
-		var h := get_viewport().get_visible_rect().size.y
-		if at.y < h * 0.28:
-			_take(-1)
-		elif at.y > h * 0.72:
-			_take(1)
+	if hub_phase != HubPhase.NONE:
+		if hub_phase == HubPhase.HOVER:
+			_try_take()
 		return
 	match player.mode:
 		Infiltrator.Mode.MANTLE:
@@ -370,8 +422,9 @@ func _stick_target() -> Variant:
 	return Vector3(far.x, float(d["y"]) + 1.0, far.y)
 
 
-## A release: take the way picked at the interchange, fold the wings, fire
-## the hook, climb off the lip — or, on foot, vault whatever is ahead.
+## A release: take the way locked over the intersection's well, fold the
+## wings, fire the hook, climb off the lip — or, on foot, vault whatever is
+## ahead.
 func _on_release() -> void:
 	if _swallow_tap:
 		_swallow_tap = false
@@ -379,9 +432,11 @@ func _on_release() -> void:
 	_unfold_touch = false
 	if screen != Screen.PLAY or cqc.active:
 		return
-	if choosing:
-		if _pick != 0:
-			_take(_pick)
+	if hub_phase != HubPhase.NONE:
+		# a lift after a look-drag is only the end of a stroke: looking round
+		# takes as many as it takes. A press held still and let go takes it.
+		if hub_phase == HubPhase.HOVER and thumb.was_still():
+			_try_take()
 		return
 	match player.mode:
 		Infiltrator.Mode.GLIDE:
@@ -438,30 +493,46 @@ func _play(delta: float) -> void:
 
 	# 1. move
 	var steer := thumb.take_steer()
-	thumb.edge_drift = not player.on_line() and not choosing
-	if choosing:
-		_choose(steer)
-	elif not cqc.active:
-		player.move(delta, steer, thumb.creep if thumb.down else 0.0, thumb.vert, thumb.down)
-		var wire: Variant = player.laser_contact()
-		if wire != null and float(wire["cooldown"]) <= 0.0:
-			_trip(wire)
+	thumb.edge_drift = not player.on_line() and hub_phase == HubPhase.NONE
+	match hub_phase:
+		HubPhase.ENTER:
+			_step_enter(real_dt)
+		HubPhase.HOVER:
+			_step_hover(real_dt)
+		HubPhase.EXIT:
+			_step_exit(real_dt)
+		_:
+			thumb.take_look()
+			if not cqc.active:
+				player.boost = _run_in_k()
+				player.move(delta, steer, thumb.creep if thumb.down else 0.0, thumb.vert, thumb.down)
+				var wire: Variant = player.laser_contact()
+				if wire != null and float(wire["cooldown"]) <= 0.0:
+					_trip(wire)
 	_player_events()
 	_check_zones()
-	_check_interchange()
+	_check_entrance()
 
 	# 2. noise
 	_make_noise(delta)
 
-	# 3. perceive and think
+	# 3. perceive and think. The crossing is the runner's set piece, out of
+	# everyone's reach: nobody sees her somersault in or hang over the well,
+	# and the cones of the decks down and up the pipe stay out of the chamber.
 	var head := player.head()
+	var crossing := hub_phase != HubPhase.NONE
+	if crossing:
+		head = Vector3(player.pos.x, -10000.0, player.pos.y)
 	for g in guards:
 		if not (cqc.active and g == cqc.guard):
 			_note(g.perceive(delta, head), g.pos)
 		if g.think(delta, player.pos) == "radio":
 			_lockdown()
-		g.animate(delta, real_dt)
-		_shave(g, g.cone, g.state == Guard.State.UNAWARE, g.awareness)
+		g.animate(delta, real_dt)          # (this draws the cone, and shows it)
+		if crossing and g.cone != null and absf(g.y - player.feet_y) > 6.0:
+			g.cone.visible = false
+		if not crossing:
+			_shave(g, g.cone, g.state == Guard.State.UNAWARE, g.awareness)
 	for p in pursuers:
 		p.think(delta, player.pos)
 		p.animate(delta, real_dt)
@@ -469,7 +540,8 @@ func _play(delta: float) -> void:
 		_note(c.perceive(delta, head), Vector2(c.global_position.x, c.global_position.z))
 		if c.think(delta) == "radio":
 			_lockdown()
-		_shave(c, c.cone, c.state == SecCamera.State.SWEEP, c.awareness)
+		if not crossing:
+			_shave(c, c.cone, c.state == SecCamera.State.SWEEP, c.awareness)
 
 	# 4. gadgets
 	_step_lures(delta)
@@ -484,7 +556,7 @@ func _play(delta: float) -> void:
 
 	# 5. fights
 	_reticle = {}
-	if not cqc.active and cqc.cooldown <= 0.0:
+	if not cqc.active and cqc.cooldown <= 0.0 and hub_phase == HubPhase.NONE:
 		_check_cqc()
 		_check_aerial()
 		_check_hang(delta)
@@ -515,8 +587,9 @@ func _play(delta: float) -> void:
 	if s > section and not lockdown:
 		section = s
 		checkpoint = s
-		hud.popup("CHECKPOINT", Color8(90, 255, 190))
-		sfx.play("chime", -10.0, 0.8)
+		if hub_phase == HubPhase.NONE:      # the crossing needs no caption
+			hud.popup("CHECKPOINT", Color8(90, 255, 190))
+			sfx.play("chime", -10.0, 0.8)
 	if armor <= 0 and not cqc.active:
 		_capture()
 	elif not lockdown and not cqc.active and player.mode == Infiltrator.Mode.GROUND:
@@ -563,140 +636,353 @@ func _player_events() -> void:
 			"hang":
 				thumb.recentre()
 				sfx.play("clank", -10.0, 0.7)
-			"mantle", "mode":
+			"mantle", "mode", "leap", "dive":
 				thumb.recentre()
 	player.events.clear()
 
 
-## THE INTERCHANGE — the runner's crossing, in the shaft. Out of hall D's
-## door the ledge's flow runs you at the brink, the run winding down into
-## slow motion over the last few metres, and at the railing she throws the
-## runner's somersault out over the well. The world drops into bullet time
-## and she hangs there, weightless, drifting, while the thumb looks around:
-## drag up and the view swings up the west wall onto the first hook anchor
-## and her hook arm comes up; drag down and it tips over into the drop and
-## she leans into it. Far enough either way picks that way; lift to take it
-## (or tap a way, top or bottom) — the hook flies from the air, or the wings
-## snap open. Lift mid-somersault and it is taken as she opens out.
-func _check_interchange() -> void:
-	if choosing or level.shaft == null or level.shaft.route != "" or cqc.active \
-			or player.mode != Infiltrator.Mode.GROUND or not player.running:
+# ---- the intersection -------------------------------------------------------------
+## THE INTERSECTION — the runner's crossing, the runner's way. The jog opens
+## into a sprint over the last metres of the hall; at the doorway she throws
+## the runner's somersault and it carries her across the chamber's floor and
+## out over the well, advanced by distance rather than a clock (as the runner
+## drives its vault), at the runner's own speed until the last nine metres,
+## where it winds down into slow motion and the world with it — so the kick-out
+## and the wings opening happen in bullet time, and she comes to hang, weightless,
+## over the middle of the well. The hover is the runner's: the camera at the
+## hover point with a slow drift, the body hanging in front of it and trailing
+## the turn; drag to look round, with momentum; look at a way and tap to take
+## it. The next intersection is crossed the same way, and arriving there ends
+## the run.
+func _check_entrance() -> void:
+	if hub_phase != HubPhase.NONE or cqc.active or not player.running or screen != Screen.PLAY:
 		return
-	var deck: String = level.shaft.deck_at(player.pos, player.feet_y).get("name", "")
-	# walking round onto the spur or the board is a choice too
-	if deck == "SPUR":
-		_commit(-1)
-		return
-	if deck == "BOARD":
-		_commit(1)
-		return
-	if deck != "J0" or player.vaulting or _brink_dist() > 0.0:
-		return
-	_start_leap()
+	match player.mode:
+		Infiltrator.Mode.GROUND:
+			if player.vaulting:
+				return
+			for h: Hub in level.live_hubs():
+				var face := _doorway_at(h, false)
+				if face >= 0:
+					_start_entrance(h, face)
+					return
+			# the bottom of the descent is the next intersection's roof
+			if level.shaft.route == "down" and player.feet_y < WellShaft.BOTTOM + 0.5 \
+					and level.in_shaft(player.pos):
+				_start_entrance(level.hub2, 4)
+		Infiltrator.Mode.ZIP:
+			# the climb's last line runs up through the next intersection's floor
+			var a: Dictionary = player.anchor
+			if a.get("arrive", false) \
+					and player.hand_point().distance_to(a["pos"]) < StealthTuning.ARRIVE_REACH:
+				_start_entrance(level.hub2, 5)
+		Infiltrator.Mode.GLIDE, Infiltrator.Mode.FALL:
+			if level.shaft.route == "down" and player.feet_y < WellShaft.BOTTOM + 3.0 \
+					and level.in_shaft(player.pos):
+				_start_entrance(level.hub2, 4)
 
 
-## Metres short of the take-off on the ledge (negative past it), or INF off it.
-func _brink_dist() -> float:
-	if level.shaft == null or level.shaft.deck_at(player.pos, player.feet_y).get("name", "") != "J0":
-		return INF
-	return (player.pos.y - CoreShaft.CENTRE.y) - CoreShaft.BRINK_B - StealthTuning.LEAP_AT
+## The doorway of `h` she is running through, or -1. With `near`, the one she
+## is running AT, within RUN_IN of it (for the sprint).
+func _doorway_at(h: Hub, near: bool) -> int:
+	var c := h.global_position
+	if absf(player.feet_y - c.y) > 6.0:
+		return -1
+	var rel := Vector2(player.pos.x - c.x, player.pos.y - c.z)
+	for face in 4:
+		if h == level.hub2 and face != h.entry_face:
+			continue
+		var d3: Vector3 = Hub.FACES[face]["dir"]
+		var d := Vector2(d3.x, d3.z)
+		var out := rel.dot(d)
+		var lat := absf(rel.dot(Vector2(-d.y, d.x)))
+		if lat > Hub.DOOR_W - 0.6 or player.heading.dot(-d) < 0.3:
+			continue
+		if near:
+			if out > Hub.HALF and out < Hub.HALF + StealthTuning.RUN_IN:
+				return face
+		elif out < Hub.HALF + StealthTuning.ENTRY_AT and out > Hub.HALF - 3.0:
+			return face
+	return -1
 
 
-func _start_leap() -> void:
-	choosing = true
-	_pick = 0
-	_look = 0.0
-	_look_vel = 0.0
-	_yaw = 0.0
-	_yaw_want = 0.0
-	_queued = 0
-	_held = false
-	var a := clampf(player.pos.x - CoreShaft.CENTRE.x, -2.0, 2.0)
-	var apex := Vector3(CoreShaft.CENTRE.x + a, player.feet_y + StealthTuning.LEAP_RISE,
-		CoreShaft.CENTRE.y + StealthTuning.LEAP_APEX_B)
-	player.leap(Vector2(0, -1), apex)
-	thumb.recentre()
-	sfx.play("whoosh", -5.0, 1.15)
+## The run-in: 0 .. 1 as the doorway nears, unless she is creeping.
+func _run_in_k() -> float:
+	if player.mode != Infiltrator.Mode.GROUND or lockdown:
+		return 0.0
+	for h: Hub in level.live_hubs():
+		if _doorway_at(h, true) >= 0:
+			var c := h.global_position
+			var dist := Vector2(player.pos.x - c.x, player.pos.y - c.z).length() - Hub.HALF
+			return smoothstep(StealthTuning.RUN_IN, StealthTuning.RUN_IN * 0.4, dist)
+	return 0.0
 
 
-## The hold. The look is a damped spring pulled after the thumb, so it swings
-## and settles like a body turning in the air rather than snapping like a
-## menu; the sideways drag swings the view round her and drifts back.
-func _choose(steer: float) -> void:
-	var lock := StealthTuning.CHOICE_LOCK
-	var was := _pick
-	if thumb.down:
-		if thumb.vert <= -lock:
-			_pick = -1
-		elif thumb.vert >= lock:
-			_pick = 1
-		elif absf(thumb.vert) < lock * 0.5:
-			_pick = 0
-	if _pick != was and _pick != 0:
-		sfx.play("clank", -14.0, 1.7 if _pick < 0 else 1.3)
-	var want := clampf(thumb.vert / lock, -1.0, 1.0) if thumb.down else float(_queued if _queued != 0 else _pick)
-	_look_vel += ((want - _look) * StealthTuning.LEAP_LOOK_SPRING - _look_vel * StealthTuning.LEAP_LOOK_DAMP) * real_dt
-	_look = clampf(_look + _look_vel * real_dt, -1.2, 1.2)
-	if thumb.down:
-		_yaw_want = clampf(_yaw_want + steer * 0.006, -0.55, 0.55)
+## The palette the chamber wears: the one of the way she arrived by.
+func _arrival_variant(face: int) -> int:
+	var i := level.hall_at(player.pos)
+	if i >= 0:
+		return int(level.halls[i]["variant"])
+	return 1 if face == 4 else 2
+
+
+## The take-off. A doorway: across the floor and out over the well, the
+## runner's height to hang at. Up through the floor or down through the roof
+## (the pipes' arrivals): curving in over the rim to the middle of the
+## chamber, as the runner's climbs and falls come to hang halfway up it.
+func _start_entrance(h: Hub, face: int) -> void:
+	hub_phase = HubPhase.ENTER
+	_hub = h
+	_final = h == level.hub2
+	_entry = face
+	var c := h.global_position
+	var from := player.world_pos()
+	var hover_y := Tuning.CAM_Y if face < 4 else Hub.CEILING * 0.5
+	_hover_at = c + Vector3.UP * hover_y
+	if face < 4:
+		_fwd = -(Hub.FACES[face]["dir"] as Vector3)
 	else:
-		_yaw_want = move_toward(_yaw_want, 0.0, real_dt * 0.6)
-	_yaw = lerpf(_yaw, _yaw_want, clampf(real_dt * 3.0, 0.0, 1.0))
-	if player.mode != Infiltrator.Mode.LEAP:
-		return
-	player.step_leap(real_dt, clampf(_look, -1.0, 1.0), _leap_face())
-	if player.leap_ready():
-		if not _held:
-			_held = true
-			sfx.play("chime", -12.0, 0.7)
-		if _queued != 0:
-			_commit(_queued)
-
-
-## Where she turns to while hanging: out from the brink, round toward the
-## hook anchor as the look goes up, along the glide's line as it goes down.
-func _leap_face() -> Vector2:
-	var sh := level.shaft
-	var base := Vector2(0, -1)
-	var k := clampf(_look, -1.0, 1.0)
-	if k < 0.0:
-		var at: Vector3 = sh.hook_anchor()["pos"]
-		base = base.slerp(Vector2(at.x - player.pos.x, at.z - player.pos.y).normalized(),
-			smoothstep(0.0, 1.0, -k) * 0.85)
-	elif k > 0.0:
-		base = base.slerp(sh.glide_line(player.pos), smoothstep(0.0, 1.0, k))
-	return base.rotated(-_yaw * 0.6)
-
-
-## A way taken: now, or — mid-somersault — as soon as she opens out.
-func _take(way: int) -> void:
-	if player.mode == Infiltrator.Mode.LEAP and not player.leap_ready():
-		_queued = way
-		_pick = way
-		return
-	_commit(way)
-
-
-func _commit(way: int) -> void:
-	choosing = false
-	_pick = 0
-	_queued = 0
-	var up := way < 0
-	level.shaft.choose("up" if up else "down")
+		var flat := Vector3(c.x - from.x, 0, c.z - from.z)
+		_fwd = flat.normalized() if flat.length() > 1.0 \
+			else Vector3(player.heading.x, 0, player.heading.y).normalized()
+	var body := _hover_at + _fwd * StealthTuning.HUB_AHEAD + Vector3.DOWN * StealthTuning.HUB_DROP
+	var mid: Vector3
+	if face < 4:
+		mid = (from + body) * 0.5 + Vector3.UP * 2.0 * StealthTuning.ENTRY_LOFT
+	else:
+		var out := Vector3(from.x - c.x, 0, from.z - c.z)
+		mid = c + out.limit_length(8.0)
+		mid.y = from.y + (8.0 if face == 5 else -5.0)
+	_curve = [from, mid, body]
+	_span = maxf(from.distance_to(body), 1.0)
+	_leap_s = 0.0
+	_leap_v = maxf(player.speed, StealthTuning.ENTRY_V0)
+	if player.mode == Infiltrator.Mode.GLIDE or player.mode == Infiltrator.Mode.FALL:
+		_leap_v = maxf(_leap_v, -player.vy)
+	_cam_off = camera.global_position - from
+	_cam_basis0 = camera.global_basis.orthonormalized()
+	_cam_xf = camera.global_transform     # this frame's, until the first step moves it
+	_body_xf = player.global_transform
+	h.roll(face, _arrival_variant(face))
+	if h == level.hub:
+		level.set_exits()
+	player.boost = 0.0
+	_line_mesh.clear_surfaces()
+	_hover_touch = false
 	thumb.recentre()
-	if player.mode == Infiltrator.Mode.LEAP:
-		_unslow_t = 0.0
-		if up:
+	sfx.play("whoosh", -4.0, 1.0)
+
+
+func _bezier(t: float) -> Vector3:
+	var a: Vector3 = _curve[0]
+	var b: Vector3 = _curve[1]
+	var c: Vector3 = _curve[2]
+	return a * (1.0 - t) * (1.0 - t) + b * 2.0 * t * (1.0 - t) + c * t * t
+
+
+func _step_enter(rdt: float) -> void:
+	var left := (1.0 - _leap_s) * _span
+	var k := clampf(left / StealthTuning.ENTRY_SLOW_FROM, 0.0, 1.0)
+	var target := StealthTuning.ENTRY_SPEED * lerpf(StealthTuning.ENTRY_SLOWEST, 1.0, k * k)
+	_leap_v = lerpf(_leap_v, target, clampf(rdt * 3.0, 0.0, 1.0))
+	_leap_s = minf(1.0, _leap_s + _leap_v * rdt / _span)
+	left = (1.0 - _leap_s) * _span
+	var flip := clampf(_leap_s * _span / maxf(_span - 0.8, 0.5), 0.0, 1.0)
+	var face := Basis.looking_at(_fwd, Vector3.UP)
+	var tilt := deg_to_rad(Runner.TILT[Runner.Pose.ASCEND]) * smoothstep(0.82, 1.0, flip)
+	_body_xf = Transform3D(face * Basis(Vector3.RIGHT, tilt), _bezier(_leap_s))
+	player.set_leap(_body_xf, flip)
+	# the camera swoops in behind her as she opens out, onto the runner's own
+	# framing: the hover point, her hanging just ahead of it
+	var w := smoothstep(0.25, 1.0, flip)
+	var chord := (_curve[0] as Vector3).lerp(_curve[2], _leap_s)
+	var rail := -_fwd * StealthTuning.HUB_AHEAD + Vector3.UP * StealthTuning.HUB_DROP
+	_hcam = chord + _cam_off.lerp(rail, w)
+	_cam_xf = Transform3D(_cam_basis0.slerp(face, w), _hcam)
+	_hub_view = w
+	if left <= 0.8:
+		_enter_hover()
+
+
+func _enter_hover() -> void:
+	hub_phase = HubPhase.HOVER
+	_hub_basis = Basis.looking_at(_fwd, Vector3.UP)
+	_look_vel = Vector2.ZERO
+	_hover_spin = 0.0
+	_hub_t = 0.0
+	_locked = -1
+	thumb.take_look()
+	if _final:
+		_arrived_t = 0.0
+		sfx.play("chime", -6.0, 0.9)
+	else:
+		sfx.play("chime", -12.0, 0.7)
+
+
+## Straight into the hover, as if the somersault had just landed: a
+## checkpoint at the intersection, or the playtest start.
+func _hover_now(h: Hub, face: int) -> void:
+	_hub = h
+	_final = false
+	_entry = face
+	_fwd = -(Hub.FACES[face]["dir"] as Vector3)
+	_hover_at = h.global_position + Vector3.UP * Tuning.CAM_Y
+	_hcam = _hover_at
+	h.roll(face, int(level.EXITS[face]["variant"]))
+	level.set_exits()
+	_enter_hover()
+	var basis := _hub_basis
+	_body_xf = Transform3D(basis * Basis(Vector3.RIGHT, deg_to_rad(Runner.TILT[Runner.Pose.ASCEND])),
+		_hcam + (-basis.z) * StealthTuning.HUB_AHEAD + basis * Vector3(0, -StealthTuning.HUB_DROP, 0))
+	player.set_leap(_body_xf, 1.0)
+	player.running = true
+	_cam_xf = Transform3D(basis, _hcam)
+	camera.global_transform = _cam_xf
+	_hub_view = 1.0
+	_fov = StealthTuning.HUB_FOV
+	camera.fov = _fov
+
+
+## Turn the free-look by a yaw and a pitch step, the runner's way: yaw about
+## world up, pitch about the camera's own right — and never over the poles.
+func _look(yaw_step: float, pitch_step: float) -> void:
+	var b := Basis(Vector3.UP, yaw_step) * _hub_basis
+	var pitched := (b * Basis(Vector3.RIGHT, pitch_step)).orthonormalized()
+	if absf(pitched.z.y) < 0.995:
+		b = pitched
+	_hub_basis = b.orthonormalized()
+
+
+## The hover. Drag right to look right, down to look down (the runner's
+## mouse-look); let go mid-swing and the look carries on and slows, the way a
+## body turning in the air does. Whatever doorway or well the look settles on
+## locks, the next intersection is stood beyond it, and a tap takes it.
+func _step_hover(rdt: float) -> void:
+	_hub_view = 1.0
+	_hcam = _hcam.lerp(_hover_at, clampf(rdt * 1.8, 0.0, 1.0))
+	var drag := thumb.take_look()
+	if screen == Screen.PLAY and thumb.down:
+		var step := -drag * StealthTuning.HUB_LOOK_PER_PX
+		_look(step.x, step.y)
+		_look_vel = _look_vel.lerp(step / maxf(rdt, 0.001), clampf(rdt * 14.0, 0.0, 1.0))
+	else:
+		_look_vel *= exp(-rdt * StealthTuning.HUB_LOOK_FRICTION)
+		if _look_vel.length() < 0.01:
+			_look_vel = Vector2.ZERO
+		_look(_look_vel.x * rdt, _look_vel.y * rdt)
+	_hub_t += rdt
+	var basis := _hub_basis
+	# never perfectly still: a slow weightless drift
+	var drift := basis * Vector3(sin(_hub_t * 0.37) * 0.26, sin(_hub_t * 0.29 + 1.3) * 0.19, 0.0)
+	_cam_xf = Transform3D(basis, _hcam + drift)
+	if not _final:
+		var lock := _hub.aim(-basis.z)
+		if lock != _locked:
+			_locked = lock
+			if lock >= 0:
+				sfx.play("clank", -14.0, 1.5)
+				level.place_next(lock)
+	# she hangs in front of the camera and trails the turn slightly, the way
+	# something weightless swings round after you
+	_hover_spin = lerpf(_hover_spin, -_look_vel.x * 0.22, clampf(rdt * 2.4, 0.0, 1.0))
+	var want := Transform3D(
+		basis * Basis(Vector3.UP, _hover_spin) * Basis(Vector3.RIGHT, deg_to_rad(Runner.TILT[Runner.Pose.ASCEND])),
+		_hcam + drift + (-basis.z) * StealthTuning.HUB_AHEAD + basis * Vector3(0, -StealthTuning.HUB_DROP, 0))
+	_body_xf = _body_xf.interpolate_with(want, clampf(rdt * 9.0, 0.0, 1.0))
+	player.set_leap(_body_xf, 1.0)
+	if _final and _arrived_t >= 0.0:
+		_arrived_t += rdt
+		if _arrived_t > StealthTuning.ARRIVE_HOLD and screen == Screen.PLAY:
+			goal_name = _route_name
+			_complete()
+
+
+## A tap (or a still press let go) in the hover: take the locked way — unless
+## the touch was already down when she arrived (a thumb held through the
+## run-in). Drags only look.
+func _try_take() -> void:
+	if _final or _locked < 0 or not _hover_touch:
+		_hover_touch = false
+		return
+	_take_way(_locked)
+
+
+func _take_way(face: int) -> void:
+	_hover_touch = false
+	_unslow_t = 0.0
+	_exit = face
+	var info := level.exit_info(face)
+	_route_name = info["name"]
+	hud.popup("%s  -  %s" % [info["label"], info["name"]], info["color"])
+	level.place_next(face)
+	thumb.recentre()
+	match face:
+		4:
+			level.shaft.choose("up")
 			player.hook_to(level.shaft.hook_anchor())
-		else:
-			player.open_wings(level.shaft.glide_line(player.pos))
-			player.events.back()["quiet"] = true     # the way's own popup says it
-	if up:
-		hud.popup("UP  -  SNAP-HOOK", Color8(255, 210, 90))
-		sfx.play("clank", -6.0, 1.2)
-	else:
-		hud.popup("DOWN  -  WINGS", Color8(120, 255, 200))
-		sfx.play("whoosh", -6.0, 0.9)
+			_hand_camera()
+			sfx.play("clank", -6.0, 1.2)
+		5:
+			level.shaft.choose("down")
+			var flat := Vector2(-_hub_basis.z.x, -_hub_basis.z.z)
+			if flat.length() < 0.05:
+				flat = Vector2(_fwd.x, _fwd.z)
+			player.drop_into_well(flat.normalized())
+			player.events.back()["quiet"] = true
+			_hand_camera()
+			sfx.play("whoosh", -6.0, 0.9)
+		_:
+			level.shaft.choose("")
+			hub_phase = HubPhase.EXIT
+			_exit_t = 0.0
+			_exit_from = player.world_pos()
+			_exit_to = _hub.global_position + (Hub.FACES[face]["dir"] as Vector3) * StealthTuning.EXIT_LAND
+			_exit_cam = camera.global_transform
+			sfx.play("whoosh", -6.0, 1.1)
+
+
+## Hand the camera back to the chase, from wherever the hover left it.
+func _hand_camera() -> void:
+	hub_phase = HubPhase.NONE
+	_hub_view = 0.0                  # the fov eases back on its own
+	_cam_pos = camera.global_position
+	_cam_look = camera.global_position - camera.global_basis.z * 8.0
+	_cam_fwd = player.heading
+
+
+## The dive out through a doorway, on the runner's dive clock: fold, spear out,
+## swing the legs under and land running — while the camera falls back in
+## behind her onto the chase.
+func _step_exit(rdt: float) -> void:
+	_exit_t += rdt
+	var t := clampf(_exit_t / Runner.DIVE_TIME, 0.0, 1.0)
+	var dir3: Vector3 = Hub.FACES[_exit]["dir"]
+	var dir := Vector2(dir3.x, dir3.z)
+	var drop := t * t * (3.0 - 2.0 * t)
+	var p := _exit_from.lerp(_exit_to, 1.0 - pow(1.0 - t, 1.6))
+	p.y = lerpf(_exit_from.y, _exit_to.y, drop)
+	player.set_dive(Transform3D(Basis.looking_at(dir3, Vector3.UP), p), t)
+	var chase := _chase_frame(p, dir)
+	var e := smoothstep(0.0, 1.0, t)
+	_cam_xf = Transform3D(_exit_cam.basis.orthonormalized().slerp(chase["xf"].basis, e),
+		_exit_cam.origin.lerp(chase["xf"].origin, e))
+	_hub_view = 1.0 - e
+	if t >= 1.0:
+		player.land_running(_exit_to, dir)
+		hub_phase = HubPhase.NONE
+		_cam_fwd = dir
+		_cam_pos = chase["want"]
+		_cam_look = chase["look"]
+
+
+## Where the chase camera wants to be for feet at `p` heading `fwd`.
+func _chase_frame(p: Vector3, fwd: Vector2) -> Dictionary:
+	var look := p + Vector3(fwd.x, 0, fwd.y) * StealthTuning.CAM_LOOK_AHEAD + Vector3.UP * StealthTuning.CAM_LOOK_UP
+	var pitch := deg_to_rad(StealthTuning.CAM_PITCH_DEG)
+	var want := look + Vector3(-fwd.x, 0, -fwd.y) * cos(pitch) * StealthTuning.CAM_DIST \
+		+ Vector3.UP * sin(pitch) * StealthTuning.CAM_DIST
+	want.y = minf(want.y, HallKit.DECK_YS[1] - 0.9)
+	return {"xf": Transform3D(Basis.IDENTITY, want).looking_at(look, Vector3.UP), "want": want, "look": look}
 
 
 ## Standing on a breaker, a console or a crate in the shaft: use it.
@@ -716,8 +1002,8 @@ func _check_zones() -> void:
 			# the clunk carries: anyone close turns round to look
 			_burst(at, 6.0, "step", StealthTuning.COL_SUSPECT)
 		"console":
-			level.shaft.unlock("crown")
-			hud.popup("CROWN ANCHOR UNLOCKED", Color8(255, 210, 90))
+			level.shaft.unlock("rim")
+			hud.popup("TOP ANCHOR UNLOCKED", Color8(255, 210, 90))
 			sfx.play("chime", -6.0, 1.2)
 		"crate":
 			lure_charges = StealthTuning.LURE_MAX
@@ -1054,9 +1340,15 @@ func _lockdown() -> void:
 		return
 	# pursuit units come in behind you
 	var prog := level.progress(player.pos)
+	var branch := level.hall_at(player.pos)
 	for i in StealthTuning.PURSUERS:
 		var s := maxf(2.0, prog.x - StealthTuning.PURSUER_SPAWN_BACK - i * 2.5)
 		var at := level.route_point(int(prog.y), s)
+		if branch >= 4:
+			# out of the intersection's doorway behind you
+			var h: Dictionary = level.halls[branch]
+			at = (h["origin"] as Vector2) + (h["dir"] as Vector2) * (2.0 + i * 2.5) \
+				+ Vector2(-(h["dir"] as Vector2).y, (h["dir"] as Vector2).x) * (i * 2.0 - 1.0)
 		var p := Guard.new()
 		p.setup(level, {"pos": at, "facing": (player.pos - at).normalized()}, true)
 		add_child(p)
@@ -1109,7 +1401,7 @@ func _rating() -> String:
 func _time_scale() -> void:
 	var want := cqc.want_scale if screen == Screen.PLAY else 1.0
 	if screen == Screen.PLAY and not cqc.active:
-		want = minf(want, _leap_scale())
+		want = minf(want, _hub_scale())
 	if cqc.hitstop > 0.0:
 		Engine.time_scale = 0.02
 	else:
@@ -1119,25 +1411,22 @@ func _time_scale() -> void:
 	AudioServer.playback_speed_scale = lerpf(1.0, 0.72, slow)
 
 
-## The interchange's slow motion: the run winds down over the last metres of
-## the ledge, drops into bullet time through the somersault, holds there while
-## she hangs, and comes back up as the hook flies or the wings open.
-func _leap_scale() -> float:
-	if level.shaft == null:
-		return 1.0
+## The intersection's slow motion: the world winds down with the somersault's
+## last nine metres, holds in bullet time while she hangs, and comes back up
+## as she takes a way.
+func _hub_scale() -> float:
 	if _unslow_t >= 0.0:
 		_unslow_t += real_dt
 		if _unslow_t >= StealthTuning.LEAP_UNSLOW:
 			_unslow_t = -1.0
 			return 1.0
 		return lerpf(StealthTuning.BULLET_TIME, 1.0, smoothstep(0.0, 1.0, _unslow_t / StealthTuning.LEAP_UNSLOW))
-	if choosing and player.mode == Infiltrator.Mode.LEAP:
-		return lerpf(StealthTuning.LEAP_APPROACH_SCALE, StealthTuning.BULLET_TIME,
-			smoothstep(0.0, 0.55, player.leap_progress()))
-	if level.shaft.route == "" and player.mode == Infiltrator.Mode.GROUND and player.running:
-		var d := _brink_dist()
-		if d < StealthTuning.LEAP_SLOW_FROM:
-			return lerpf(StealthTuning.LEAP_APPROACH_SCALE, 1.0, clampf(d / StealthTuning.LEAP_SLOW_FROM, 0.0, 1.0))
+	match hub_phase:
+		HubPhase.ENTER:
+			var k := clampf((1.0 - _leap_s) * _span / StealthTuning.ENTRY_SLOW_FROM, 0.0, 1.0)
+			return lerpf(StealthTuning.BULLET_TIME, 1.0, k * k)
+		HubPhase.HOVER:
+			return StealthTuning.BULLET_TIME
 	return 1.0
 
 
@@ -1155,7 +1444,7 @@ func _chase_view(snap: bool = false) -> Transform3D:
 	var p := player.world_pos()
 	if not snap:
 		_cam_fwd = _cam_fwd.slerp(player.heading, clampf(real_dt * 2.6, 0.0, 1.0)).normalized()
-	var air := _choice_view() if choosing else _air_view()
+	var air := _air_view()
 	if not air.is_empty():
 		var at: Vector3 = level.cam_clamp(air["at"], player.pos)
 		var rate: float = air["rate"]
@@ -1203,36 +1492,6 @@ func _chase_view(snap: bool = false) -> Transform3D:
 	var t := level.camera_block(eye, _cam_pos)
 	var cam := eye.lerp(_cam_pos, maxf(t - 0.04, 0.12)) if t < 1.0 else _cam_pos
 	return Transform3D(Basis.IDENTITY, cam).looking_at(_cam_look, Vector3.UP)
-
-
-## The interchange's view, carried with her: behind and over her shoulder
-## out across the well while she hangs; swung up behind her hook arm onto the
-## anchor as the look goes up (the snap-hook's own aiming view); tipped over
-## into the drop along the glide's line as it goes down. The thumb's sideways
-## drag swings it round her.
-func _choice_view() -> Dictionary:
-	var sh := level.shaft
-	var p := player.world_pos()
-	var k := clampf(_look, -1.0, 1.0)
-	var at := p + Vector3(0.5, 2.4, 4.4)
-	var look := p + Vector3(0.0, -0.6, -10.0)
-	if k < 0.0:
-		var u := smoothstep(0.0, 1.0, -k)
-		var target: Vector3 = sh.hook_anchor()["pos"]
-		var fl := Vector3(target.x - p.x, 0, target.z - p.z).normalized()
-		var side := fl.cross(Vector3.UP).normalized()
-		at = at.lerp(p - fl * 3.8 + side * 1.2 + Vector3.UP * 1.3, u)
-		look = look.lerp((p + Vector3.UP * 1.4).lerp(target, 0.6), u)
-	elif k > 0.0:
-		var d := smoothstep(0.0, 1.0, k)
-		var line := sh.glide_line(player.pos)
-		var f := Vector3(line.x, 0, line.y)
-		at = at.lerp(p - f * 4.5 + Vector3.UP * 3.6, d)
-		look = look.lerp(p + f * 5.0 + Vector3.DOWN * 4.3, d)
-	if absf(_yaw) > 0.001:
-		at = p + (at - p).rotated(Vector3.UP, -_yaw)
-		look = p + (look - p).rotated(Vector3.UP, -_yaw)
-	return {"at": at, "look": look, "rate": lerpf(3.0, 5.0, player.leap_progress())}
 
 
 ## Where the camera wants to be for a body that is not on its feet: behind
@@ -1337,16 +1596,23 @@ func _glint(col: Color, alpha: float, at: float, u: float) -> Color:
 
 
 func _update_camera(_delta: float) -> void:
-	var t := _chase_view()
-	var k := cqc.ots * cqc.ots * (3.0 - 2.0 * cqc.ots)
-	if k > 0.0 and cqc.guard != null:
-		t = t.interpolate_with(cqc.ots_view(), k)
+	var t: Transform3D
+	var k := 0.0
+	if hub_phase != HubPhase.NONE:
+		t = _cam_xf
+	else:
+		t = _chase_view()
+		k = cqc.ots * cqc.ots * (3.0 - 2.0 * cqc.ots)
+		if k > 0.0 and cqc.guard != null:
+			t = t.interpolate_with(cqc.ots_view(), k)
 	shake = maxf(0.0, shake - real_dt * 1.8)
 	var s := shake * 0.12 + cqc.punch * 0.03
 	if s > 0.0:
 		t.origin += Vector3(randf_range(-s, s), randf_range(-s, s), randf_range(-s, s))
 	camera.global_transform = t
-	var base_fov := StealthTuning.CAM_FOV + (6.0 if player.airborne() else 0.0)
+	var base_fov := StealthTuning.CAM_FOV + (6.0 if player.airborne() else 0.0) \
+		+ 6.0 * player.boost
+	base_fov = lerpf(base_fov, StealthTuning.HUB_FOV, _hub_view)
 	_fov = lerpf(_fov, base_fov, clampf(real_dt * 3.0, 0.0, 1.0))
 	camera.fov = lerpf(_fov, StealthTuning.OTS_FOV, k) - cqc.punch * 4.0
 
@@ -1363,12 +1629,17 @@ func _palette(k: float) -> void:
 	var dark: Color
 	var strip: Color
 	var fog_end := StealthTuning.FOG_END
+	var fog_begin := StealthTuning.FOG_BEGIN
+	if hub_phase == HubPhase.ENTER or hub_phase == HubPhase.HOVER:
+		# the runner's chamber air: the haze pushed back, the far doorways clear
+		fog_end = 115.0
+		fog_begin = 45.0
 	if i < 0 and level.in_shaft(player.pos):
-		# the pipe: furnace orange down at the fan, sky blue up at the crown
-		var hk := clampf((player.feet_y - CoreShaft.BOTTOM) / (CoreShaft.ROOF - CoreShaft.BOTTOM), 0.0, 1.0)
+		# the pipe: furnace orange down at the fan, sky blue up toward the top
+		var hk := clampf((player.feet_y - WellShaft.BOTTOM) / (WellShaft.ROOF - WellShaft.BOTTOM), 0.0, 1.0)
 		dark = Color8(20, 10, 7).lerp(Color8(7, 11, 20), hk)
 		strip = Color8(255, 120, 60).lerp(Color8(120, 205, 255), smoothstep(0.25, 0.75, hk))
-		fog_end = 130.0
+		fog_end = maxf(fog_end, 130.0)
 	elif _hall >= 0:
 		var v: Dictionary = Tuning.VARIANTS[int(level.halls[_hall]["variant"])]
 		dark = v["dark"]
@@ -1376,6 +1647,7 @@ func _palette(k: float) -> void:
 	else:
 		return
 	env.fog_depth_end = lerpf(env.fog_depth_end, fog_end, maxf(k, clampf(real_dt, 0.0, 1.0)))
+	env.fog_depth_begin = lerpf(env.fog_depth_begin, fog_begin, maxf(k, clampf(real_dt * 0.8, 0.0, 1.0)))
 	var fog := dark.lerp(strip, 0.18)
 	var amb := Color8(96, 106, 128).lerp(strip, 0.3)
 	_ambient = _ambient.lerp(amb, k)
@@ -1499,34 +1771,68 @@ func _update_hud() -> void:
 		state["cqc"] = {"label": cqc.label(), "anchor": cqc.anchor_screen(), "left": cqc.remaining()}
 	elif thumb.down and screen == Screen.PLAY:
 		state["thumb"] = {"pos": thumb.pos,
-			"creep": thumb.creep if player.mode == Infiltrator.Mode.GROUND and not choosing else 0.0,
-			"vert": thumb.vert if player.mode != Infiltrator.Mode.GROUND or choosing else 0.0}
+			"creep": thumb.creep if player.mode == Infiltrator.Mode.GROUND else 0.0,
+			"vert": thumb.vert if player.mode in [Infiltrator.Mode.GLIDE, Infiltrator.Mode.ZIP,
+				Infiltrator.Mode.HANG] else 0.0}
 
 	if screen == Screen.PLAY and not cqc.active:
+		_hub_hud(state)
 		_shaft_hud(state)
+	if section == WellShaft.SKY and level.shaft.in_pipe(player.pos, player.feet_y):
+		state["section"] = level.exit_info(4 if level.shaft.route == "up" else 5)["name"]
 	hud.push(state, real_dt)
 
 
-## How far along: the halls, then the shaft by height — down to the intake
-## or up to the crown, whichever way you went.
+## How far along: the halls to the intersection, then whichever way you took
+## to the next one — a pipe by height, a hall by length.
 func _progress() -> float:
 	var span := 50.0
 	var total := level.total_length() + span
+	if screen == Screen.COMPLETE:
+		return 1.0
+	var i := level.hall_at(player.pos)
+	if i >= 4:
+		var h: Dictionary = level.halls[i]
+		var along := (player.pos - (h["origin"] as Vector2)).dot(h["dir"]) / float(h["length"])
+		return (level.total_length() + clampf(along, 0.0, 1.0) * span) / total
 	if level.in_shaft(player.pos):
-		var k := clampf(-player.feet_y / -CoreShaft.BOTTOM, 0.0, 1.0) if player.feet_y < 0.0 \
-			else clampf(player.feet_y / 43.0, 0.0, 1.0)
+		var k := clampf(-player.feet_y / -WellShaft.BOTTOM, 0.0, 1.0) if player.feet_y < 0.0 \
+			else clampf(player.feet_y / WellShaft.ROOF, 0.0, 1.0)
 		return (level.total_length() + k * span) / total
 	return level.progress(player.pos).x / total
 
 
-## The shaft's read-outs: the interchange's two ways; what the thumb does
-## in this mode; the hook's target; the next place to make for; the height.
-func _shaft_hud(state: Dictionary) -> void:
-	if level.shaft == null or not level.in_shaft(player.pos):
+## The intersection's read-outs while she hangs: a tag on every way out, the
+## locked one bright, and what to do.
+func _hub_hud(state: Dictionary) -> void:
+	if hub_phase != HubPhase.HOVER or _final:
 		return
-	if choosing:
-		state["choice"] = {"pick": _pick, "look": clampf(_look, -1.0, 1.0),
-			"ready": smoothstep(0.55, 1.0, player.leap_progress()) if player.mode == Infiltrator.Mode.LEAP else 1.0}
+	var tags: Array = []
+	for face in Hub.FACES.size():
+		if face == _hub.entry_face:
+			continue
+		var at := level.exit_point(face)
+		if camera.is_position_behind(at):
+			continue
+		var info := level.exit_info(face)
+		tags.append({"at": camera.unproject_position(at), "text": info["name"], "sel": face == _locked,
+			"color": info["color"]})
+	var hub := {"tags": tags}
+	if _locked >= 0:
+		var info := level.exit_info(_locked)
+		hub["label"] = "%s  -  %s" % [info["label"], info["name"]]
+		hub["sub"] = "TAP TO GO  -  DRAG TO LOOK"
+		hub["color"] = info["color"]
+	else:
+		hub["sub"] = "DRAG TO LOOK AROUND"
+	state["hub"] = hub
+
+
+## The pipes' read-outs: what the thumb does in this mode; the hook's
+## target; the next place to make for; the height.
+func _shaft_hud(state: Dictionary) -> void:
+	if hub_phase != HubPhase.NONE or level.shaft == null \
+			or not level.shaft.in_pipe(player.pos, player.feet_y):
 		return
 	state["alt"] = "%+d M" % int(round(player.feet_y))
 	var hint := ["", ""]
@@ -1542,14 +1848,16 @@ func _shaft_hud(state: Dictionary) -> void:
 			var below := level.floor_below(player.pos, player.feet_y)
 			if level.shaft.thermal_at(player.pos, player.feet_y):
 				hint[1] = "THERMAL  -  TAP: UPDRAFT"
-			elif below > CoreShaft.BOTTOM and player.feet_y - below < 5.0:
+			elif below > WellShaft.BOTTOM and player.feet_y - below < 5.0:
 				hint = ["OVER A DECK", "LIFT: FOLD AND SET DOWN"]
 			elif level.shaft.fan_blocks(player.pos, player.feet_y):
 				hint = ["FAN BLAST", "SET DOWN ON THE BRIDGE AND CUT THE BREAKER"]
 				col = StealthTuning.COL_SUSPECT
 		Infiltrator.Mode.FALL:
 			hint = ["WINGS FOLDED", "TOUCH: OPEN THEM"]
-			if player.home_to != null:
+			if player.auto_opening():
+				hint = ["DOWN THE WELL", "THE WINGS OPEN ONCE CLEAR"]
+			elif player.home_to != null:
 				hint[0] = "DROPPING ON HER"
 			col = Color(1, 1, 1, 0.85)
 		Infiltrator.Mode.AIM:

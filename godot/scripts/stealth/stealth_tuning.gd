@@ -163,15 +163,29 @@ const MANTLE_TIME := 0.5
 const PULL_RANGE := 2.6               ## a guard this close over your lip can be yanked
 const PULL_HOLD := 0.35
 const SHAFT_LOCKDOWN := 10.0          ## no pursuit units can follow you in here
-const CHOICE_LOCK := 0.3              ## drag this far up or down at the interchange to pick
-const LEAP_TIME := 1.25               ## real seconds of somersault off the interchange's brink
-const LEAP_APEX_B := 15.6             ## ...out over the well to here (3.6 m past the take-off)
-const LEAP_RISE := 2.6                ## ...and this high
-const LEAP_AT := 1.3                  ## metres short of the brink's railing she takes off
-const LEAP_SLOW_FROM := 5.5           ## the run in starts winding down this far short of it
-const LEAP_APPROACH_SCALE := 0.55     ## ...to this speed at the take-off
-const LEAP_LOOK_SPRING := 26.0        ## the hold's look: how hard it is pulled after the thumb
-const LEAP_LOOK_DAMP := 7.5           ## ...and how hard that swing is stopped
+const REEL_TIME := 2.6                ## a long line reels fast enough to take about this long
+const DROP_OPEN_Y := -4.0             ## dropped into the well: the wings open below the floor
+
+# ---- the intersection: the runner's own entrance, hover and exits -----------------
+const RUN_IN := 12.0                  ## within this of a doorway the jog opens into a sprint
+const SPRINT_MULT := 1.6              ## ...this much faster than the jog
+const ENTRY_AT := 0.4                 ## past the doorway's plane by this, she throws the somersault
+const ENTRY_SPEED := 13.0             ## the runner's own speed, across the chamber
+const ENTRY_V0 := 9.0                 ## at least this fast off the take-off
+const ENTRY_LOFT := 1.8               ## the somersault's arc over the floor
+const ENTRY_SLOW_FROM := 9.0          ## the runner's SLOW_FROM: slow motion over the last metres...
+const ENTRY_SLOWEST := 0.11           ## ...down to this, where she comes to hang
+const HUB_LOOK_PER_PX := 0.0095       ## the free-look: radians per pixel dragged (a swipe across the screen turns ~90°)
+const HUB_LOOK_FRICTION := 2.4        ## a flung look slows by this (per second)
+## The runner frames its hover for a landscape screen. On a phone held upright
+## the same numbers put her wings across every doorway, so the view opens out
+## while she hangs and she sits further ahead and lower, under the doorways.
+const HUB_FOV := 92.0
+const HUB_AHEAD := 4.3
+const HUB_DROP := 1.25
+const EXIT_LAND := 23.0               ## the dive out to a doorway lands this far from the middle
+const ARRIVE_REACH := 3.0             ## the last hook: this short of the rim, she flips up into the chamber
+const ARRIVE_HOLD := 1.6              ## seconds hanging in the next intersection before the result
 const LEAP_UNSLOW := 0.5              ## real seconds back up to full speed once a way is taken
 
 # ---- palette ----------------------------------------------------------------

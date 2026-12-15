@@ -47,6 +47,7 @@ var _down_at := 0.0
 var _down_pos := Vector2.ZERO
 var _travel := 0.0
 var _steer_px := 0.0
+var _look_px := Vector2.ZERO    ## both axes of drag since take_look(): the hover's free-look
 var _release_at := -1.0
 var _history: Array = []        ## [time, position] pairs, newest last
 
@@ -89,6 +90,7 @@ func _drag(at: Vector2, relative: Vector2) -> void:
 	_travel = maxf(_travel, at.distance_to(_down_pos))
 	if not combat:
 		_steer_px += relative.x
+		_look_px += relative
 		_anchor_y = minf(_anchor_y, at.y)
 		creep = clampf((at.y - _anchor_y) / StealthTuning.CREEP_RANGE_PX, 0.0, 1.0)
 		vert = clampf((at.y - _ref_y) / StealthTuning.VERT_RANGE_PX, -1.0, 1.0)
@@ -148,6 +150,11 @@ func tick(real_dt: float) -> void:
 			released.emit()
 
 
+## The last touch never moved far from where it landed: a press, not a drag.
+func was_still() -> bool:
+	return _travel <= StealthTuning.TAP_MAX_MOVE_PX
+
+
 ## Lateral drag since the last call, in base pixels.
 func take_steer() -> float:
 	var s := _steer_px
@@ -155,9 +162,17 @@ func take_steer() -> float:
 	return s
 
 
+## Drag since the last call, both ways, in base pixels: the free-look over
+## the intersection's well reads the thumb as a pointer.
+func take_look() -> Vector2:
+	var l := _look_px
+	_look_px = Vector2.ZERO
+	return l
+
+
 ## Make wherever the thumb is now the neutral point for `vert` — called when
-## the body changes mode, so a thumb that was pulled down to creep up to a
-## ledge is not read as a flare the instant the wings open.
+## the body changes mode, so a thumb that was pulled down to creep up to an
+## edge is not read as a flare the instant the wings open.
 func recentre() -> void:
 	_ref_y = pos.y
 	_anchor_y = pos.y
@@ -169,6 +184,7 @@ func set_combat(on: bool) -> void:
 	combat = on
 	_release_at = -1.0
 	_steer_px = 0.0
+	_look_px = Vector2.ZERO
 	_history = [[clock, pos]] if down else []
 	creep = 0.0
 	vert = 0.0
@@ -184,5 +200,6 @@ func reset() -> void:
 	creep = 0.0
 	vert = 0.0
 	_steer_px = 0.0
+	_look_px = Vector2.ZERO
 	_release_at = -1.0
 	_history.clear()

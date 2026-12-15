@@ -334,7 +334,7 @@ static func box(st: SurfaceTool, centre: Vector3, size: Vector3, basis: Basis = 
 			st.add_vertex(centre + basis * p)
 
 
-## An upright cylinder (n-sided prism) — tanks, drums, the core's collars.
+## An upright cylinder (n-sided prism) — tanks, drums, the column's collars.
 static func prism(st: SurfaceTool, centre: Vector3, radius: float, height: float, n: int = 10) -> void:
 	var y0 := centre.y - height * 0.5
 	var y1 := centre.y + height * 0.5
