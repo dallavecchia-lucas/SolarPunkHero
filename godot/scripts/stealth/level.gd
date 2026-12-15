@@ -267,7 +267,7 @@ func _wagon(u0: float, u1: float, v0: float, v1: float, hot: bool = false) -> vo
 	for bv in [v0 + 2.2, v1 - 2.2]:
 		_vb("dark", u0 + 0.3, u1 - 0.3, bv - 1.2, bv + 1.2, 0.05, 0.75)
 	if hot:
-		_vb("hot", u0 + 0.15, u1 - 0.15, v0 + 0.15, v1 - 0.15, 3.0, 3.12)
+		_vb("hot", u0 + 0.15, u1 - 0.15, v0 + 0.15, v1 - 0.15, 3.2, 3.26)       # on the lid, or the lid hides it
 
 
 func _drum(u: float, v: float) -> void:
