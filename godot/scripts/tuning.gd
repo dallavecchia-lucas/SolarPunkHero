@@ -84,14 +84,18 @@ const VARIANTS := [
 		"bright": Vector3(0.66, 0.52, 0.36),
 	},
 	{
-		"name": "OVERGROWN",
-		"wall": Color8(74, 98, 70),
-		"dark": Color8(7, 13, 8),
-		"grid": Color8(150, 255, 110),
-		"sig": Color8(150, 255, 120),
-		"strip": Color8(204, 255, 178),
-		"lamp": Color8(170, 255, 150),
+		# The chemical plant. Same build as every other zone; only the palette
+		# (teal-cyan, kept apart from CRYO's pale ice blue) and, once they are
+		# dropped into assets/textures/chemical/, its own surfaces.
+		"name": "CHEMICAL",
+		"wall": Color8(60, 96, 112),
+		"dark": Color8(5, 12, 17),
+		"grid": Color8(40, 232, 226),
+		"sig": Color8(60, 236, 240),
+		"strip": Color8(188, 250, 255),
+		"lamp": Color8(110, 226, 240),
 		"bright": Vector3(0.54, 0.42, 0.27),
+		"tex_dir": "chemical",
 	},
 ]
 
@@ -163,3 +167,53 @@ static func roll_exit_variants() -> Array[int]:
 	var a: Array[int] = [0, 1, 2, 3, randi() % 4]
 	a.shuffle()
 	return a
+
+
+# ---- per-zone surfaces ------------------------------------------------------
+## A zone can wear its own textures without touching any geometry. Every
+## textured surface in the game belongs to one SLOT, and a variant with a
+## "tex_dir" looks for `assets/textures/<tex_dir>/<slot>_diff.png` (plus
+## optional `_nor` and `_rough`). A slot with no file of its own falls back to
+## the shared texture below, so a zone can be re-skinned one surface at a time.
+const TEX_ROOT := "res://assets/textures/"
+const TEX_SLOTS := {
+	"deck": "concrete_floor_painted",   ## hall floor
+	"wall": "factory_wall",             ## hall walls, intersection walls
+	"shaft_wall": "corrugated_iron_02", ## the CLIMB / FALL cylinder
+	"struct": "rusty_metal",            ## beams, columns, rails, machinery
+	"walk": "metal_grate_rusty",        ## gratings and walkways
+	"plate": "metal_plate",             ## plate, ducts, machine housings
+	"container": "container_side",      ## shipping containers and crates
+	"crate": "blue_metal_plate",        ## small crates in the hall bays
+}
+
+
+## Path of the texture a slot wears in this variant, or "" if there is none.
+## An override diffuse that ships without its own normal or roughness map gets
+## none, rather than borrowing the default's: relief from one texture under the
+## colour of another reads as noise.
+static func tex_path(v: Dictionary, slot: String, map := "diff") -> String:
+	if v.has("tex_dir"):
+		var dir := "%s%s/" % [TEX_ROOT, v["tex_dir"]]
+		var own := "%s%s_%s.png" % [dir, slot, map]
+		if ResourceLoader.exists(own):
+			return own
+		if map != "diff" and ResourceLoader.exists("%s%s_diff.png" % [dir, slot]):
+			return ""
+	var shared := "%s%s_%s.png" % [TEX_ROOT, TEX_SLOTS[slot], map]
+	return shared if ResourceLoader.exists(shared) else ""
+
+
+static func tex(v: Dictionary, slot: String, map := "diff") -> Texture2D:
+	var path := tex_path(v, slot, map)
+	return load(path) if path != "" else null
+
+
+## Re-skin a lit material for this variant: colour, relief and, where the
+## material was built with one, roughness.
+static func apply_tex(mat: StandardMaterial3D, v: Dictionary, slot: String) -> void:
+	mat.albedo_texture = tex(v, slot)
+	mat.normal_texture = tex(v, slot, "nor")
+	mat.normal_enabled = mat.normal_texture != null
+	if mat.has_meta("rough_map"):
+		mat.roughness_texture = tex(v, slot, "rough")

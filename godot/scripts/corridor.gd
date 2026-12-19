@@ -140,6 +140,7 @@ func _textured(asset: String, scale: float, rough: float,
 	mat.normal_texture = load("res://assets/textures/%s_nor.png" % asset)
 	if with_rough_map:
 		mat.roughness_texture = load("res://assets/textures/%s_rough.png" % asset)
+		mat.set_meta("rough_map", true)   # so a zone re-skin swaps it too
 	mat.uv1_triplanar = true
 	mat.uv1_scale = Vector3(scale, scale, scale)
 	return mat
@@ -319,6 +320,13 @@ func set_variant(index: int) -> void:
 		var b: Vector3 = v["bright"]
 		# surfaces were added floor, ceiling, wall, wall
 		mat.set_shader_parameter("bright", [b.x, b.z, b.y, b.y][i])
+
+	# the zone's own surfaces, where it has any
+	for i in _shell.size():
+		_shell[i].set_shader_parameter("deck_tex", Tuning.tex(v, "deck"))
+		_shell[i].set_shader_parameter("wall_tex", Tuning.tex(v, "wall"))
+	for key in ["struct", "walk", "container", "crate"]:
+		Tuning.apply_tex(_mats[key], v, key)
 
 	_mats["struct"].albedo_color = v["wall"] * 0.95
 	_mats["walk"].albedo_color = v["wall"] * 0.8

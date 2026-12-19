@@ -61,6 +61,7 @@ func _textured(asset: String, scale: float, with_rough: bool) -> StandardMateria
 	mat.normal_texture = load("res://assets/textures/%s_nor.png" % asset)
 	if with_rough:
 		mat.roughness_texture = load("res://assets/textures/%s_rough.png" % asset)
+		mat.set_meta("rough_map", true)   # so a zone re-skin swaps it too
 	mat.uv1_triplanar = true
 	mat.uv1_scale = Vector3(scale, scale, scale)
 	# A faint self-illumination, which the hall does not need and the shaft
@@ -464,6 +465,9 @@ func _box_raw(st: SurfaceTool, centre: Vector3, size: Vector3,
 # ---- palette and motion -----------------------------------------------------
 func set_variant(index: int) -> void:
 	var v: Dictionary = Tuning.VARIANTS[index % Tuning.VARIANTS.size()]
+	_wall_mat.set_shader_parameter("wall_tex", Tuning.tex(v, "shaft_wall"))
+	for key in ["struct", "walk", "plate"]:
+		Tuning.apply_tex(_mats[key], v, key)
 	_wall_mat.set_shader_parameter("base_color", v["wall"])
 	_wall_mat.set_shader_parameter("sig_color", v["sig"])
 	# lean the tint off the textures: full-strength variant colour buries the

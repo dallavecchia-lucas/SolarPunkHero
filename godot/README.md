@@ -15,7 +15,7 @@ number there, the HTML one is right.
 | ✅ | The hall: 28 m wide, 19 m to the roof, galleries, trusses, skylights |
 | ✅ | Empty of gameplay objects (no obstacles, no collectibles) — only sentinels |
 | ✅ | Analog steering, boost, glide, run/lean/bob animation |
-| ✅ | All four tunnel variants (SERVICE / FURNACE / CRYO / OVERGROWN) |
+| ✅ | All four tunnel variants (SERVICE / FURNACE / CRYO / CHEMICAL) |
 | ✅ | Intersection: 5 exits, free-look aiming, lock, grapple-commit, 15 s timer, crash |
 | ✅ | HUD (distance, mode chip, countdown) — no score, by design |
 | ✅ | CLIMB / FALL vertical shafts, with conduits and balcony levels |

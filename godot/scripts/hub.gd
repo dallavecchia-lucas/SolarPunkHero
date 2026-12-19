@@ -111,6 +111,7 @@ func _textured(asset: String, scale: float, with_rough: bool) -> StandardMateria
 		mat.normal_texture = load(normal)
 	if with_rough:
 		mat.roughness_texture = load("res://assets/textures/%s_rough.png" % asset)
+		mat.set_meta("rough_map", true)   # so a zone re-skin swaps it too
 	mat.uv1_triplanar = true
 	mat.uv1_scale = Vector3(scale, scale, scale)
 	# same reason as the shafts: the key light is from above, and half of this
@@ -737,6 +738,9 @@ func roll(entry: int, current_variant: int) -> void:
 	# the chamber wears the palette of the tube you arrived in, so flying in
 	# is a continuation rather than an arrival somewhere else
 	var here: Dictionary = Tuning.VARIANTS[current_variant]
+	# and its surfaces: the chamber's crates are the hall's containers
+	for key in ["struct", "walk", "plate", "wall", "crate"]:
+		Tuning.apply_tex(_mats[key], here, "container" if key == "crate" else key)
 	for key in ["struct", "walk", "plate", "wall", "crate"]:
 		# a light hand: tinted too far toward white, the big floor and wall
 		# panels wash out and the textures stop reading at all
